@@ -1,0 +1,56 @@
+# 운영 규칙. 근거 문서는 가상데이터/06_글쓰기기준.docx, 07_영업전달사례.docx 입니다.
+
+sender:
+  name: 이음러닝 마케팅본부 한서윤
+  materials_url: https://ieumlearning.example/events/{event_id}/slides
+  survey_url: https://survey.ieumlearning.example/{event_id}/{token}
+  registration_url: https://apply.ieumlearning.example/events/{event_id}   # 기존 신청 시스템의 행사 신청 페이지
+  ticket_url: https://followup.ieumlearning.example/ticket/{token}         # 참가 확정 메일에 넣는 입장 QR 페이지
+
+# 행사 다음 날 아침에 초안을 만듭니다.
+trigger_offset_days: 1
+
+# 행사 유형별 첫 문장. 첫 문단에서 연락하는 이유를 한 문장으로 밝힙니다(글쓰기 기준 1).
+event_tone:
+  대표 특강: "{event_name}에 참석해 주셔서 감사 인사를 드리려고 연락드립니다."
+  HR 특강: "{event_name}에 참석해 주셔서 감사 인사를 드리려고 연락드립니다."
+  빌더톤: "{event_name}에 함께해 주셔서 감사 인사를 드리려고 연락드립니다."
+  교육 설명회: "{event_name}에 참석해 주셔서 감사 인사를 드리려고 연락드립니다."
+  커뮤니티: "{event_name}에 함께해 주셔서 감사 인사를 드리려고 연락드립니다."
+# 행사 후기 글 (03_발행글목록의 '행사 후기' 주제). 질문을 남기지 않은 참석자에게 먼저 보냅니다.
+event_recap:
+  E01: 3    # 7월 CEO 인사이트 특강에서 나온 질문 정리
+  E03: 18   # 빌더톤 참가팀이 만든 결과물 다섯 가지
+  E04: 17   # 부산 특강 현장의 질의응답
+
+absent_tone: "{event_name}에 신청해 주셨던 분께 발표 자료를 전해 드리려고 연락드립니다."
+
+# 직함 → 대상 독자. 발행 글의 '대상 독자' 값과 같은 이름을 씁니다. 위에서부터 먼저 맞는 것을 씁니다.
+audience_by_title:
+  - {match: [대표, CEO, 부사장, 전무, 상무, 이사, 본부장, 실장, 공장장], audience: 경영진}
+  - {match: [인사, HR, HRD], audience: HR 담당자}
+  - {match: [교육], audience: 교육 담당자}
+  - {match: [DX, 디지털], audience: DX 담당자}
+  - {match: [IT, 정보], audience: IT 담당자}
+  - {match: [개발, CTO, 데이터, 엔지니어, 프로덕트], audience: 개발팀장}
+  - {match: [팀장, 파트장, 매니저, 과장, 차장, 부장], audience: 현업 팀장}
+
+# 글쓰기 기준 자동 검사
+style:
+  banned_phrases: [혁신적인, 획기적인, 압도적인, 지금 바로, 놓치지 마세요, 마지막 기회]
+  product_misuse:
+    이음진단: 이음 진단
+    진단 툴: 이음 진단
+    부트캠프: 이음 캠프
+    이러닝: 이음 패스
+  max_requests: 1
+  request_markers: [참여해 주시면, 회신해 주시면, 알려 주시면, 신청해 주시면, 답해 주시면]
+
+# 영업 전달 기준. 성공 사례 공통점: 구체적인 질문 + 일주일 안의 관련 연락.
+sales:
+  sla_days: 7
+  criteria:
+    - {id: contact_request, label: 설문에서 연락 희망, priority: 1}
+    - {id: onsite_request, label: 행사장에서 견적·소개서 요청, priority: 1}
+    - {id: adoption_with_question, label: 도입 검토(예/검토 중) + 구체적 질문, priority: 2}
+    - {id: repeat_attendee, label: 2회 이상 참석 + 질문 남김, priority: 3}

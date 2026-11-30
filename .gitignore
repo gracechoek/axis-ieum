@@ -1,0 +1,22 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.env
+var/
+reports/*
+!reports/.gitkeep
+web/node_modules/
+web/dist/
+web/tsconfig.tsbuildinfo
+
+# 프로그램 제공 RFP 원문은 공개 저장소에 올리지 않음 (로컬에만 보관)
+engagement/rfp/*.pdf
+engagement/rfp/*.html
+
+# 업체 제공 데이터는 공개 저장소에 올리지 않음 (안내 README만 포함)
+data/customer/*
+!data/customer/README.md
+
+# 발표 · 시연 자료는 공개 저장소에 올리지 않음
+docs/demo/

@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>시스템 아키텍처</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+<style>
+  /* 이 파일을 브라우저로 열어 보거나, `make diagram`으로 docs/architecture/architecture.png를 다시 렌더링합니다. */
+  :root {
+    --ink: #17181A; --ink2: #4F5357; --ink3: #83878C; --line: #E7E6E1; --canvas: #F6F6F3;
+    --brand: #1D5F3A; --brand50: #EEF4F0; --brand100: #DCE9E0; --night: #0E1612;
+    --info: #2457A6; --info50: #EDF2FB; --warn: #9A5B0B; --warn50: #FBF3E4; --violet: #6B4BC2; --violet50: #F1ECFB;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", sans-serif; background: var(--canvas); color: var(--ink);
+         -webkit-font-smoothing: antialiased; letter-spacing: -0.005em; }
+  #diagram { width: 1680px; padding: 36px 40px 32px; background: var(--canvas); }
+  header { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 22px; }
+  h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
+  .sub { color: var(--ink2); font-size: 14px; margin-top: 6px; }
+  .meta { text-align: right; color: var(--ink3); font-size: 12px; line-height: 18px; }
+  .cols { display: grid; grid-template-columns: 330px 44px 1fr 44px 360px; align-items: stretch; }
+  .col-title { font-size: 11px; font-weight: 700; letter-spacing: .08em; color: var(--ink3); margin: 0 0 10px 2px; text-transform: uppercase; }
+  .stack { display: flex; flex-direction: column; gap: 10px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 13px 15px; box-shadow: 0 1px 2px rgba(16,24,20,.04); }
+  .card h3 { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 7px; }
+  .card p { font-size: 12px; color: var(--ink2); margin-top: 5px; line-height: 17px; }
+  .tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 5px; font-size: 10.5px; font-weight: 700; }
+  .t-brand { background: var(--brand50); color: var(--brand); } .t-info { background: var(--info50); color: var(--info); }
+  .t-warn { background: var(--warn50); color: var(--warn); } .t-violet { background: var(--violet50); color: var(--violet); }
+  .t-night { background: var(--night); color: #fff; } .t-mute { background: #EFEEEA; color: var(--ink2); }
+  .ext { border-style: dashed; background: #FCFCFA; }
+  .arrow { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 120px; color: var(--ink3); }
+  .arrow svg { display: block; }
+  .backend { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 16px; box-shadow: 0 1px 2px rgba(16,24,20,.04); }
+  .api { background: var(--night); color: #fff; border-radius: 10px; padding: 11px 15px; display: flex; justify-content: space-between; align-items: center; }
+  .api b { font-size: 14px; } .api span { font-size: 11.5px; color: rgba(255,255,255,.65); }
+  .lanes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
+  .lane { border-radius: 12px; padding: 11px; background: var(--canvas); border: 1px solid var(--line); }
+  .lane > .lt { font-size: 12px; font-weight: 700; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+  .mod { background: #fff; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; margin-bottom: 7px; }
+  .mod:last-child { margin-bottom: 0; }
+  .mod code { font-family: "SF Mono", Menlo, monospace; font-size: 11.5px; font-weight: 600; color: var(--ink); }
+  .mod div { font-size: 11.5px; color: var(--ink2); margin-top: 3px; line-height: 15px; }
+  .mod.key { border-color: var(--brand100); background: #F8FBF9; }
+  .base { display: grid; grid-template-columns: 1.15fr 1fr; gap: 10px; margin-top: 10px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+  .chip { font-size: 11px; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line); background: #fff; color: var(--ink2); }
+  .chip.mono { font-family: "SF Mono", Menlo, monospace; font-size: 10.5px; }
+  .web { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 14px; box-shadow: 0 1px 2px rgba(16,24,20,.04); }
+  .web .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .web .head b { font-size: 14px; } .web .head span { font-size: 11px; color: var(--ink3); }
+  .nav { background: var(--night); border-radius: 11px; padding: 11px 12px; color: #C3CCC6; }
+  .nav .g { font-size: 10px; font-weight: 700; letter-spacing: .08em; color: rgba(255,255,255,.35); margin: 9px 0 5px; }
+  .nav .g:first-child { margin-top: 0; }
+  .nav .i { font-size: 12.5px; padding: 4px 8px; border-radius: 6px; display: flex; justify-content: space-between; }
+  .nav .i em { font-style: normal; font-size: 10.5px; color: rgba(255,255,255,.45); }
+  .solo { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .solo .card { padding: 10px 12px; } .solo .card h3 { font-size: 12.5px; } .solo .card p { font-size: 11px; margin-top: 3px; }
+  .users { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .user { display: flex; align-items: center; gap: 9px; font-size: 12px; color: var(--ink2); }
+  .user b { color: var(--ink); font-weight: 700; min-width: 108px; }
+  .dot { width: 22px; height: 22px; border-radius: 50%; background: var(--brand50); color: var(--brand); display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; flex: none; }
+  .flow { margin-top: 20px; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .flow .ft { font-size: 12px; font-weight: 700; margin-bottom: 10px; display: flex; gap: 10px; align-items: baseline; }
+  .flow .ft span { font-weight: 400; color: var(--ink3); font-size: 11.5px; }
+  .steps { display: grid; grid-template-columns: repeat(10, 1fr); gap: 0; }
+  .st { position: relative; padding: 0 8px 0 0; }
+  .st .n { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .st .n i { font-style: normal; width: 20px; height: 20px; border-radius: 50%; background: var(--brand); color: #fff; font-size: 10.5px; font-weight: 700;
+             display: flex; align-items: center; justify-content: center; flex: none; }
+  .st .n s { flex: 1; height: 1.5px; background: var(--brand100); text-decoration: none; }
+  .st:last-child .n s { display: none; }
+  .st b { font-size: 12px; display: block; } .st small { font-size: 10.5px; color: var(--ink3); line-height: 14px; display: block; margin-top: 2px; }
+  .st.human .n i { background: var(--night); }
+  .repo { margin-top: 10px; }
+  .tree { margin-top: 8px; display: grid; gap: 4px; }
+  .tree div { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; }
+  .tree code { font-family: "SF Mono", Menlo, monospace; font-size: 11px; font-weight: 600; color: var(--ink); }
+  .tree span { color: var(--ink3); text-align: right; }
+  .legend { display: flex; gap: 14px; font-size: 11px; color: var(--ink3); margin-top: 12px; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+</style>
+</head>
+<body>
+<div id="diagram">
+  <header>
+    <div>
+      <h1>이음러닝 행사 후속 관리 · 시스템 아키텍처</h1>
+      <div class="sub">기존 신청 시스템에 붙어, 체크인부터 맞춤 후속 연락 · 리드 전달 · 다음 행사 초대까지 정책에 따라 진행합니다. 사람은 승인과 대화만 맡습니다.</div>
+    </div>
+    <div class="meta">FF 프로젝트 RFP 문제 04 · 오토메이션 트랙<br />2026-11-30 기준 · axis 브랜치 · FDE 구성</div>
+  </header>
+
+  <div class="cols">
+    <!-- 외부 시스템 · 데이터 -->
+    <div>
+      <div class="col-title">외부 시스템 · 데이터</div>
+      <div class="stack">
+        <div class="card">
+          <h3>기존 신청 어드민 <span class="tag t-mute">이음러닝 운영 중</span></h3>
+          <p>신청 접수 · 명단 관리 (CSV 출력 가능). 신청이 들어오면 <b>명단을 트리거로 전달</b>하고, 돌려받은 <b>입장 코드 · QR</b>을 참가 확정 메일에 넣음</p>
+        </div>
+        <div class="card">
+          <h3>현장 입구 <span class="tag t-brand">QR 체크인</span></h3>
+          <p>직원 태블릿에서 QR 스캔 또는 6자리 코드 입력. 같은 화면에서 선택 메모 · '후속 연락 약속'</p>
+        </div>
+        <div class="card">
+          <h3>가상데이터 <span class="tag t-mute">2026년 3분기</span></h3>
+          <p>행사 목록 · 참가자 명단 6개(형식 3종) · 만족도 설문 · 발행 글 36편 · 후속 연락 기록 · 글쓰기 기준 · 영업 전달 사례</p>
+        </div>
+        <div class="card">
+          <h3>설문 도구 <span class="tag t-mute">현장 + 감사 메일</span></h3>
+          <p>감사 메일마다 개인별 설문 링크 → 응답자 식별, 연락 희망 · 도입 검토 신호 수집</p>
+        </div>
+        <div class="card ext">
+          <h3>메일 발송 도구 <span class="tag t-warn">연동 예정</span></h3>
+          <p>승인된 메일 발송. 지금은 <code>var/outbox</code>에 발송 기록만 남김 (교체 지점: <code>core/pipeline.send_approved</code>)</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="arrow">
+      <svg width="34" height="22" viewBox="0 0 34 22"><path d="M2 11h27M22 4l8 7-8 7" stroke="#B4B7BB" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg width="34" height="22" viewBox="0 0 34 22"><path d="M32 11H5M12 4L4 11l8 7" stroke="#B4B7BB" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg width="34" height="22" viewBox="0 0 34 22"><path d="M2 11h27M22 4l8 7-8 7" stroke="#B4B7BB" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div>
+
+    <!-- 백엔드 -->
+    <div>
+      <div class="col-title">백엔드 · Python 패키지 src/ieum (pip install -e .)</div>
+      <div class="backend">
+        <div class="api"><b>FastAPI · api/app.py</b><span>/api/* 29개 엔드포인트 · 빌드된 화면 제공 · 연동 트리거 /api/integrations/registrations/{행사}</span></div>
+        <div class="lanes">
+          <div class="lane">
+            <div class="lt">수집 · 통합 <span class="tag t-mute">connectors/</span></div>
+            <div class="mod key"><code>registration_admin.py</code><div>기존 신청 어드민 트리거 → 입장 코드 · QR 주소 반환</div></div>
+            <div class="mod"><code>customer_files.py</code><div>명단 형식 3종 · 값 표기 정규화, 회사명 통합</div></div>
+            <div class="mod"><code>records.py</code><div>(core) 이메일 기준 연락처 283명 · 계정(회사) · 활동</div></div>
+          </div>
+          <div class="lane">
+            <div class="lt">판단 <span class="tag t-violet">core/ · 왜 · 누구</span></div>
+            <div class="mod key"><code>scoring.py</code><div>고객 기준 우선순위 P1~P5 · 적합도+관여도 · MQL</div></div>
+            <div class="mod key"><code>ontology.py</code><div>구매 역할 · 업종 · 구매 단계 · 제안 제품 · 구매 위원회 · 초대 추천 (근거 경로)</div></div>
+            <div class="mod"><code>sales.py</code><div>리드 카드 · 영업 질문 표시 · SLA 7일</div></div>
+          </div>
+          <div class="lane">
+            <div class="lt">실행 <span class="tag t-brand">core/ · 무엇을 · 언제</span></div>
+            <div class="mod"><code>content.py</code><div>질문 19종 → 답변 · 글, 발행일 이전 글만</div></div>
+            <div class="mod"><code>drafts.py</code><div>맞춤 감사 · 자료 · D+14 글 · 동반 초대, 영업 질문은 담당자 안내</div></div>
+            <div class="mod"><code>style.py</code><div>글쓰기 기준 자동 검사</div></div>
+            <div class="mod key"><code>policy.py</code><div>위험도 평가 → 자동 · 검토 · 수정 필요</div></div>
+            <div class="mod key"><code>pipeline.py</code><div>여정 실행 · 7일 발송 간격 · 리드 매일 재평가</div></div>
+          </div>
+          <div class="lane">
+            <div class="lt">측정 <span class="tag t-info">core/ · 얼마나</span></div>
+            <div class="mod key"><code>analytics.py</code><div>목표 대비 지표 · 생애주기 · 수요·공급 · 업종·단계 분포 (기준일까지 열린 행사만)</div></div>
+            <div class="mod"><code>metrics.py</code><div>도입 효과 리포트 (전후 비교, 화면 밖)</div></div>
+            <div class="mod"><code>newsletter.py</code><div>관심 주제별 뉴스레터 조립</div></div>
+          </div>
+        </div>
+        <div class="base">
+          <div class="lane">
+            <div class="lt">고객별 설정 · deployments/ieum/config <span class="tag t-mute">규칙은 코드 밖에</span></div>
+            <div class="chips">
+              <span class="chip">question_map · 답변 19종 · 영업 질문 4종</span><span class="chip">scoring · P1~P5 가중치</span>
+              <span class="chip">policies · 승인 · 발송 간격 · 운영 목표</span><span class="chip">ontology · 개념 10 · 관계 13 (검수 전)</span>
+              <span class="chip">rules · 말투 · 금지 표현 · 주소</span><span class="chip">upcoming_events · 예정 행사 (데모 E07)</span>
+            </div>
+          </div>
+          <div class="lane">
+            <div class="lt">저장 · storage/store.py <span class="tag t-mute">SQLite · var/state/ieum.db</span></div>
+            <div class="chips">
+              <span class="chip mono">drafts</span><span class="chip mono">handoffs</span><span class="chip mono">registrations</span>
+              <span class="chip mono">staff_notes</span><span class="chip mono">integration_log</span><span class="chip mono">answer_reviews</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="arrow">
+      <svg width="34" height="22" viewBox="0 0 34 22"><path d="M2 11h27M22 4l8 7-8 7" stroke="#B4B7BB" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg width="34" height="22" viewBox="0 0 34 22"><path d="M32 11H5M12 4L4 11l8 7" stroke="#B4B7BB" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div>
+
+    <!-- 웹 -->
+    <div>
+      <div class="col-title">웹 · React 18 · TypeScript · Tailwind (web/)</div>
+      <div class="web">
+        <div class="head"><b>업무 화면 (기능별 구성)</b><span>기준일 · 연락처 검색</span></div>
+        <div class="nav">
+          <div class="g">운영</div>
+          <div class="i">개요 <em>목표 대비 · 확인할 항목</em></div>
+          <div class="i">행사 여정 <em>단계 · 종료 처리</em></div>
+          <div class="i">현장 운영 <em>연동 · 체크인 · 초대 추천</em></div>
+          <div class="i">검토함 <em>정책 평가 · 승인</em></div>
+          <div class="i">리드 <em>P1~P5 · 근거 · SLA</em></div>
+          <div class="g">데이터</div>
+          <div class="i">연락처 · 계정 <em>활동 이력 · 구매 위원회</em></div>
+          <div class="i">콘텐츠 <em>답변 검수 · 수요·공급</em></div>
+          <div class="g">인사이트 · 설정</div>
+          <div class="i">분석 <em>지표 체계 · 업종 · 단계</em></div>
+          <div class="i">정책 <em>규칙 · 연동 항목 · 온톨로지</em></div>
+        </div>
+        <div class="solo">
+          <div class="card"><h3>입장권</h3><p>/ticket/{token} · 참가 확정 메일에 들어가는 QR</p></div>
+          <div class="card"><h3>입구 체크인</h3><p>/checkin/{행사} · 직원 태블릿</p></div>
+        </div>
+        <div class="users">
+          <div class="user"><span class="dot">한</span><b>마케팅본부장</b>검토함 승인 · 답변 검수 · 지표</div>
+          <div class="user"><span class="dot">정</span><b>행사 운영 매니저</b>체크인 · 행사 종료 처리</div>
+          <div class="user"><span class="dot">민</span><b>영업팀장</b>리드 카드 보고 연락 · 결과 기록</div>
+        </div>
+      </div>
+      <div class="card repo">
+        <h3>저장소 구성 <span class="tag t-mute">FDE</span></h3>
+        <div class="tree">
+          <div><code>engagement/</code><span>RFP · 고객 통화 · 데이터 진단 · 요구사항 추적</span></div>
+          <div><code>data/customer/</code><span>고객 원본 데이터 (읽기 전용)</span></div>
+          <div><code>deployments/ieum/</code><span>고객별 설정</span></div>
+          <div><code>src/ieum/</code><span>core · connectors · storage · api</span></div>
+          <div><code>web/</code><span>화면</span></div>
+          <div><code>deploy/ · Makefile</code><span>Docker · 실행 명령</span></div>
+          <div><code>tests/</code><span>unit 39 · e2e 시연 흐름</span></div>
+          <div><code>docs/</code><span>설계 · ADR · 런북</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="flow">
+    <div class="ft">한 행사의 흐름 <span>초록: 자동 · 검정: 사람이 하는 일</span></div>
+    <div class="steps">
+      <div class="st"><div class="n"><i>1</i><s></s></div><b>명단 수신</b><small>신청 어드민 트리거</small></div>
+      <div class="st"><div class="n"><i>2</i><s></s></div><b>입장 QR 발급</b><small>확정 메일에 포함</small></div>
+      <div class="st human"><div class="n"><i>3</i><s></s></div><b>체크인 · 메모</b><small>약속 → 즉시 P1</small></div>
+      <div class="st human"><div class="n"><i>4</i><s></s></div><b>행사 종료 처리</b><small>버튼 하나</small></div>
+      <div class="st"><div class="n"><i>5</i><s></s></div><b>맞춤 초안</b><small>질문 답변 · 영업 질문 안내 · 글</small></div>
+      <div class="st"><div class="n"><i>6</i><s></s></div><b>정책 평가</b><small>자동 · 검토 · 수정 필요</small></div>
+      <div class="st human"><div class="n"><i>7</i><s></s></div><b>승인 · 발송</b><small>예외만 사람이 확인</small></div>
+      <div class="st"><div class="n"><i>8</i><s></s></div><b>D+14 관심 글</b><small>7일 발송 간격</small></div>
+      <div class="st"><div class="n"><i>9</i><s></s></div><b>리드 재평가</b><small>매일 · P1~P5 · SLA 7일</small></div>
+      <div class="st"><div class="n"><i>10</i><s></s></div><b>초대 추천</b><small>구매 위원회 공백 → 다음 행사</small></div>
+    </div>
+    <div class="legend">
+      <span><i style="background:#1D5F3A"></i>자동</span><span><i style="background:#0E1612"></i>사람</span>
+      <span>테스트 39개 · 도메인 18개 모듈 · 화면 13개</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,277 @@
+"""승인 상태, 답변 검수, 영업 전달 기록을 SQLite에 보관합니다.
+
+초안 상태: pending(승인 대기) → approved(승인) → sent(발송 기록), 또는 skipped(보내지 않음).
+"""
+
+import json
+import sqlite3
+from contextlib import contextmanager
+from datetime import date, datetime
+from pathlib import Path
+
+from ieum.settings import STATE_DIR
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS drafts (
+    draft_id TEXT PRIMARY KEY,
+    event_id TEXT NOT NULL,
+    email TEXT NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    article_no INTEGER,
+    question_id TEXT,
+    tags TEXT NOT NULL,
+    issues TEXT NOT NULL,
+    scheduled_on TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    edited INTEGER NOT NULL DEFAULT 0,
+    approved_at TEXT,
+    sent_at TEXT
+);
+CREATE TABLE IF NOT EXISTS answer_reviews (
+    question_id TEXT PRIMARY KEY,
+    reviewed_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS registrations (
+    token TEXT PRIMARY KEY,
+    code TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    email TEXT NOT NULL,
+    name TEXT NOT NULL,
+    company TEXT NOT NULL,
+    title TEXT,
+    role TEXT,
+    interests TEXT NOT NULL,
+    question TEXT,
+    consent_ops INTEGER NOT NULL,
+    consent_marketing INTEGER NOT NULL,
+    consent_sales INTEGER,
+    created_at TEXT NOT NULL,
+    checked_in_at TEXT,
+    UNIQUE (event_id, email)
+);
+CREATE TABLE IF NOT EXISTS integration_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    received INTEGER NOT NULL,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL,
+    received_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS staff_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT NOT NULL,
+    email TEXT NOT NULL,
+    staff TEXT NOT NULL,
+    note TEXT NOT NULL,
+    follow_up INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS handoffs (
+    email TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    reasons TEXT NOT NULL,
+    priority INTEGER NOT NULL,
+    card TEXT NOT NULL,
+    created_on TEXT NOT NULL,
+    due_on TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    contacted_on TEXT,
+    note TEXT,
+    PRIMARY KEY (email, event_id)
+);
+"""
+
+
+def default_path() -> Path:
+    return STATE_DIR / "ieum.db"
+
+
+@contextmanager
+def connect(path: Path | None = None):
+    path = path or default_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # 자동 커밋: 화면에서 st.rerun()이 블록을 예외로 빠져나가도 쓴 내용이 남도록 합니다.
+    conn = sqlite3.connect(path, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def save_drafts(conn, drafts, scheduled_on: date) -> int:
+    """승인 대기 초안을 저장합니다. 이미 승인·발송된 초안은 덮어쓰지 않습니다."""
+    saved = 0
+    for d in drafts:
+        row = conn.execute("SELECT status FROM drafts WHERE draft_id = ?", (d.draft_id,)).fetchone()
+        if row and row["status"] != "pending":
+            continue
+        conn.execute(
+            "INSERT OR REPLACE INTO drafts (draft_id, event_id, email, name, kind, subject, body, "
+            "article_no, question_id, tags, issues, scheduled_on) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (d.draft_id, d.event_id, d.email, d.name, d.kind, d.subject, d.body, d.article_no,
+             d.question_id, json.dumps(d.tags, ensure_ascii=False),
+             json.dumps([i.message for i in d.issues], ensure_ascii=False), scheduled_on.isoformat()))
+        saved += 1
+    return saved
+
+
+def drafts(conn, event_id: str | None = None, status: str | None = None) -> list[dict]:
+    sql, args = "SELECT * FROM drafts WHERE 1=1", []
+    if event_id:
+        sql, args = sql + " AND event_id = ?", args + [event_id]
+    if status:
+        sql, args = sql + " AND status = ?", args + [status]
+    rows = conn.execute(sql + " ORDER BY event_id, kind, name", args).fetchall()
+    return [dict(r) | {"tags": json.loads(r["tags"]), "issues": json.loads(r["issues"])} for r in rows]
+
+
+def update_draft(conn, draft_id: str, subject: str, body: str, issues: list[str]) -> None:
+    conn.execute("UPDATE drafts SET subject = ?, body = ?, issues = ?, edited = 1 "
+                 "WHERE draft_id = ? AND status = 'pending'",
+                 (subject, body, json.dumps(issues, ensure_ascii=False), draft_id))
+
+
+def set_status(conn, draft_ids: list[str], status: str) -> None:
+    stamp = {"approved": "approved_at", "sent": "sent_at"}.get(status)
+    for draft_id in draft_ids:
+        if stamp:
+            conn.execute(f"UPDATE drafts SET status = ?, {stamp} = ? WHERE draft_id = ?",
+                         (status, _now(), draft_id))
+        else:
+            conn.execute("UPDATE drafts SET status = ? WHERE draft_id = ?", (status, draft_id))
+
+
+def reviewed_answers(conn) -> set[str]:
+    return {r["question_id"] for r in conn.execute("SELECT question_id FROM answer_reviews")}
+
+
+def set_answer_reviewed(conn, question_id: str, reviewed: bool) -> None:
+    if reviewed:
+        conn.execute("INSERT OR REPLACE INTO answer_reviews VALUES (?, ?)", (question_id, _now()))
+    else:
+        conn.execute("DELETE FROM answer_reviews WHERE question_id = ?", (question_id,))
+
+
+def save_handoff(conn, handoff) -> bool:
+    """새 리드면 저장하고 True. 이미 넘긴 사람이면 더 강한 신호가 들어온 경우 우선순위·사유·카드를 갱신합니다.
+    연락 기한은 처음 넘긴 날 기준을 유지합니다 (한 사람에 리드 하나)."""
+    row = conn.execute("SELECT priority FROM handoffs WHERE email = ?", (handoff.email,)).fetchone()
+    reasons = json.dumps(handoff.reasons, ensure_ascii=False)
+    card = json.dumps(handoff.card, ensure_ascii=False, default=str)
+    if row:
+        conn.execute("UPDATE handoffs SET reasons = ?, priority = MIN(priority, ?), card = ? WHERE email = ?",
+                     (reasons, handoff.priority, card, handoff.email))
+        return False
+    conn.execute("INSERT INTO handoffs (email, event_id, reasons, priority, card, created_on, due_on) "
+                 "VALUES (?,?,?,?,?,?,?)",
+                 (handoff.email, handoff.event_id, reasons, handoff.priority, card,
+                  handoff.created_on.isoformat(), handoff.due_on.isoformat()))
+    return True
+
+
+def has_handoff(conn, email: str) -> bool:
+    return conn.execute("SELECT 1 FROM handoffs WHERE email = ?", (email,)).fetchone() is not None
+
+
+def handoffs(conn, status: str | None = None) -> list[dict]:
+    sql = "SELECT * FROM handoffs" + (" WHERE status = ?" if status else "")
+    rows = conn.execute(sql + " ORDER BY priority, due_on", (status,) if status else ()).fetchall()
+    return [dict(r) | {"reasons": json.loads(r["reasons"]), "card": json.loads(r["card"])} for r in rows]
+
+
+def close_handoff(conn, email: str, event_id: str, contacted_on: date, note: str) -> None:
+    conn.execute("UPDATE handoffs SET status = 'contacted', contacted_on = ?, note = ? "
+                 "WHERE email = ? AND event_id = ?", (contacted_on.isoformat(), note, email, event_id))
+
+
+# ── 신청 · 체크인 · 직원 메모 ────────────────────────────────────────────
+
+def _code(token: str) -> str:
+    """입구에서 QR이 안 읽힐 때 직원이 직접 입력하는 6자리 코드."""
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # 헷갈리는 0/O, 1/I 제외
+    n = int(token, 16)
+    return "".join(alphabet[(n >> (5 * i)) & 31] for i in range(6))
+
+
+def save_registration(conn, event_id: str, form: dict) -> dict:
+    """같은 행사에 같은 이메일로 다시 신청하면 내용을 갱신하고 QR은 그대로 둡니다."""
+    import hashlib
+    email = form["email"].strip().lower()
+    row = conn.execute("SELECT token FROM registrations WHERE event_id = ? AND email = ?", (event_id, email)).fetchone()
+    token = row["token"] if row else hashlib.sha1(f"{event_id}:{email}:reg".encode()).hexdigest()[:12]
+    values = (event_id, email, form["name"].strip(), form["company"].strip(), (form.get("title") or "").strip() or None,
+              form.get("role"), json.dumps(form.get("interests") or [], ensure_ascii=False),
+              (form.get("question") or "").strip() or None, int(form.get("consent_ops", True)),
+              int(form.get("consent_marketing", False)),
+              None if form.get("consent_sales") is None else int(form["consent_sales"]))
+    if row:
+        conn.execute("UPDATE registrations SET event_id=?, email=?, name=?, company=?, title=?, role=?, interests=?, "
+                     "question=?, consent_ops=?, consent_marketing=?, consent_sales=? WHERE token=?", values + (token,))
+    else:
+        conn.execute("INSERT INTO registrations (event_id, email, name, company, title, role, interests, question, "
+                     "consent_ops, consent_marketing, consent_sales, token, code, created_at) "
+                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values + (token, _code(token), _now()))
+    return registration(conn, token)
+
+
+def _reg_row(r) -> dict:
+    return dict(r) | {"interests": json.loads(r["interests"]), "consent_ops": bool(r["consent_ops"]),
+                      "consent_marketing": bool(r["consent_marketing"]),
+                      "consent_sales": None if r["consent_sales"] is None else bool(r["consent_sales"])}
+
+
+def registration(conn, token_or_code: str) -> dict | None:
+    key = token_or_code.strip()
+    r = conn.execute("SELECT * FROM registrations WHERE token = ? OR code = ?", (key.lower(), key.upper())).fetchone()
+    return _reg_row(r) if r else None
+
+
+def registrations(conn, event_id: str | None = None) -> list[dict]:
+    sql = "SELECT * FROM registrations" + (" WHERE event_id = ?" if event_id else "") + " ORDER BY created_at"
+    return [_reg_row(r) for r in conn.execute(sql, (event_id,) if event_id else ())]
+
+
+def check_in(conn, token: str, at: str | None = None) -> bool:
+    """체크인. 이미 체크인했으면 False (두 번 기록하지 않음). at: 기록 시각 (데모에서는 기준일)."""
+    cur = conn.execute("UPDATE registrations SET checked_in_at = ? WHERE token = ? AND checked_in_at IS NULL",
+                       (at or _now(), token))
+    return cur.rowcount == 1
+
+
+def add_note(conn, event_id: str, email: str, staff: str, note: str, follow_up: bool, at: str | None = None) -> None:
+    conn.execute("INSERT INTO staff_notes (event_id, email, staff, note, follow_up, created_at) VALUES (?,?,?,?,?,?)",
+                 (event_id, email, staff, note, int(follow_up), at or _now()))
+
+
+def form_data(conn) -> dict:
+    """통합 기록에 합칠 표준 신청 양식 데이터."""
+    return {"registrations": registrations(conn), "notes": notes(conn)}
+
+
+def notes(conn, event_id: str | None = None, email: str | None = None) -> list[dict]:
+    sql, args = "SELECT * FROM staff_notes WHERE 1=1", []
+    if event_id:
+        sql, args = sql + " AND event_id = ?", args + [event_id]
+    if email:
+        sql, args = sql + " AND email = ?", args + [email]
+    return [dict(r) | {"follow_up": bool(r["follow_up"])} for r in conn.execute(sql + " ORDER BY created_at DESC", args)]
+
+
+def log_integration(conn, event_id: str, source: str, received: int, created: int, updated: int, at: str) -> None:
+    conn.execute("INSERT INTO integration_log (event_id, source, received, created, updated, received_at) VALUES (?,?,?,?,?,?)",
+                 (event_id, source, received, created, updated, at))
+
+
+def last_integration(conn, event_id: str) -> dict | None:
+    r = conn.execute("SELECT * FROM integration_log WHERE event_id = ? ORDER BY id DESC LIMIT 1", (event_id,)).fetchone()
+    return dict(r) if r else None

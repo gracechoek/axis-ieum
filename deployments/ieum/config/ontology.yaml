@@ -1,0 +1,143 @@
+# 도메인 온톨로지 (가벼운 형태: 개념 · 관계 · 통제 어휘 · 매핑)
+#
+# 쓰임: 리드의 '왜'와 '다음 행동'을 설명하는 추론에만 씁니다. 리드 점수에는 넣지 않습니다.
+#       (연락 결과 25건으로는 단계·역할 신호의 효과를 검증할 수 없음 → 다음 분기 결과로 검증 후 반영)
+# 검수: 아래 매핑은 사람이 정한 판단입니다. reviewed: false인 항목은 본부장 검수 대상입니다.
+# 이름: 개념은 schema.org에 대응시켜 두어, 규모가 커지면 그래프 저장소로 옮기기 쉽게 했습니다.
+
+version: 1
+reviewed: false
+
+concepts:
+  Contact:      {schema: Person,            desc: 행사에 신청한 사람 (이메일로 식별)}
+  Account:      {schema: Organization,      desc: 연락처의 회사 (회사명 정규화 키로 식별)}
+  Industry:     {schema: industry,          desc: 회사의 업종과 업종군}
+  BuyingRole:   {schema: roleName,          desc: 교육 도입 결정에서 맡는 역할}
+  Event:        {schema: Event,             desc: 이음러닝이 주최한 행사}
+  Question:     {schema: Question,          desc: 사전 질문 유형 19종}
+  Topic:        {schema: about,             desc: 관심 주제 8종}
+  BuyingStage:  {schema: actionStatus,      desc: 구매 단계 (인지 · 검토 · 결정)}
+  Product:      {schema: Product,           desc: 이음 진단 · 이음 캠프 · 이음 패스}
+  Article:      {schema: Article,           desc: 발행 글}
+
+relations:
+  - {name: worksFor,      from: Contact,  to: Account}
+  - {name: inIndustry,    from: Account,  to: Industry}
+  - {name: hasRole,       from: Contact,  to: BuyingRole}
+  - {name: attended,      from: Contact,  to: Event}
+  - {name: asked,         from: Contact,  to: Question}
+  - {name: interestedIn,  from: Contact,  to: Topic}
+  - {name: about,         from: Question, to: Topic}
+  - {name: indicates,     from: Question, to: BuyingStage}
+  - {name: addressedBy,   from: Topic,    to: Product}
+  - {name: covers,        from: Article,  to: Topic}
+  - {name: caseOf,        from: Article,  to: Industry}
+  - {name: lacks,         from: Account,  to: BuyingRole}
+  - {name: suitedFor,     from: BuyingRole, to: Event}
+
+# 직무(대상 독자) → 구매 역할
+buying_roles:
+  경영진:     {role: 후원자, desc: 예산과 방향을 승인}
+  HR 담당자:  {role: 구매자, desc: 교육·진단 도입을 실행하고 업체를 고름}
+  교육 담당자: {role: 구매자, desc: 교육·진단 도입을 실행하고 업체를 고름}
+  DX 담당자:  {role: 추진자, desc: 사내에서 AI 도입을 밀고 나감}
+  현업 팀장:  {role: 사용자, desc: 교육을 실제로 받는 조직의 장}
+  개발팀장:   {role: 사용자, desc: 교육을 실제로 받는 조직의 장}
+  IT 담당자:  {role: 검토자, desc: 보안·규정 관점에서 검토}
+committee:
+  core: [후원자, 구매자]      # 둘 다 있으면 구매 위원회의 핵심이 갖춰진 것으로 봅니다
+
+# 구매 역할 → 그 역할에 맞는 행사 유형 (초대 추천에 씀)
+role_event_types:
+  후원자: [대표 특강]
+  구매자: [HR 특강, 교육 설명회]
+
+# 초대 추천 대상 조건: 마케팅 수신 동의 + 기준일까지 참석 + (리드 기준 충족 또는 아래 구매 단계)
+invite:
+  stages: [검토, 결정]
+  priority_stages: [결정]       # 리드이거나 이 단계면 '우선'
+  min_days_before_event: 3      # 발송 간격 때문에 행사 3일 전보다 늦어지면 만들지 않음
+
+# 회사명 접미어 → 업종 → 업종군 (위에서부터 먼저 맞는 것)
+industries:
+  - {match: [바이오], industry: 바이오, sector: 헬스케어}
+  - {match: [제약], industry: 제약, sector: 헬스케어}
+  - {match: [메디칼, 메디컬], industry: 의료기기, sector: 헬스케어}
+  - {match: [화학], industry: 화학, sector: 제조}
+  - {match: [전자], industry: 전자, sector: 제조}
+  - {match: [기공], industry: 기계, sector: 제조}
+  - {match: [정밀], industry: 정밀, sector: 제조}
+  - {match: [금속], industry: 금속, sector: 제조}
+  - {match: [소재], industry: 소재, sector: 제조}
+  - {match: [모빌리티], industry: 모빌리티, sector: 제조}
+  - {match: [식품], industry: 식품, sector: 제조}
+  - {match: [산업], industry: 산업재, sector: 제조}
+  - {match: [로지스, 물류], industry: 물류, sector: 유통·물류}
+  - {match: [유통], industry: 유통, sector: 유통·물류}
+  - {match: [물산], industry: 종합상사, sector: 유통·물류}
+  - {match: [솔루션, 시스템, 테크], industry: IT 서비스, sector: IT 서비스}
+  - {match: [에너지], industry: 에너지, sector: 에너지·건설}
+  - {match: [건설], industry: 건설, sector: 에너지·건설}
+
+# 관심 주제 → 이를 해결하는 제품 (없으면 콘텐츠로만 관계 유지)
+topic_products:
+  임직원 AI 역량 진단: [이음 진단]
+  교육 효과 측정:      [이음 진단]
+  AI 도입 우선순위:    [이음 진단]
+  AI 전환 로드맵:      [이음 진단]
+  직무별 AI 교육 과정: [이음 캠프, 이음 패스]
+  현업 부서 자동화:    [이음 캠프]
+  생성형 AI 보안·규정: [이음 캠프]
+  개발자 채용 평가:    []
+
+# 사전 질문 → 구매 단계. 인지: 무엇부터 할지 탐색 · 검토: 방법과 사례 비교 · 결정: 기간·예산·효과·적용 조건 확인
+question_stages:
+  q16: 인지   # 작은 회사는 무엇부터
+  q17: 인지   # 전담 조직이 필요한가
+  q04: 인지   # 어느 부서부터
+  q05: 인지   # 1년 계획 단계
+  q13: 인지   # 비개발 직군도 가능한가
+  q01: 검토   # 사내 자료 기준
+  q07: 검토   # 사용 규정 사례
+  q02: 검토   # 현업이 직접 만들 수 있는가
+  q08: 검토   # 영업 조직 실습 사례
+  q10: 검토   # 반복 보고서 사례
+  q06: 검토   # 코딩 테스트 AI 허용
+  q12: 검토   # 경력직 평가 문항
+  q11: 검토   # 부서별 수준 비교
+  q14: 결정   # 전 직원 진단 기간
+  q15: 결정   # 업무 시간 안 교육 분량
+  q03: 결정   # 교육 전후 효과 수치
+  q09: 결정   # 경영진 보고 지표
+  q18: 결정   # 진단 결과와 인사 평가
+  q19: 결정   # 예산이 한정적일 때 순서
+stage_order: [인지, 검토, 결정]
+
+# 발행 글 → 사례 업종 (제목에 업종이 드러난 글만)
+article_industries:
+  23: 제조    # 생산기술팀이 직접 만든 점검표 자동화
+  24: 제조    # 전 직원 진단을 2주 안에 끝낸 제조 기업 사례
+
+# 구매 단계 × 제품 → 영업의 접근 방식
+# 연락할지 말지는 리드 기준(점수 · 명시적 요청)이 정합니다. 여기서는 '어떻게' 연락할지만 정합니다.
+next_actions:
+  결정:  "{product}견적과 일정을 준비해 연락합니다. 질문한 조건(기간·예산·효과)에 대한 답을 먼저 드립니다."
+  검토:  "{product}도입 사례 글을 먼저 보내고, 짧은 상담을 제안합니다."
+  인지:  "견적보다 {product}소개와 진행 방식 설명부터 합니다. 무엇부터 시작할지 함께 정리해 주는 대화가 좋습니다."
+  없음:  "질문이 없어 구매 단계를 판단할 근거가 없습니다. 첫 연락에서 도입 검토 상황부터 확인합니다."
+# 명시적 요청이 있으면 접근 방식은 그 요청에서 시작합니다 (단계별 접근은 그 뒤에 붙임)
+request_actions:
+  onsite_request: "행사장에서 요청한 견적·소개서를 준비해 먼저 연락합니다."
+  staff_follow_up: "현장에서 약속한 후속 연락입니다. 메모의 내용을 확인하고 약속한 대로 연락합니다."
+  contact_request: "설문에서 연락을 요청했으므로 먼저 연락합니다."
+  sales_question: "남긴 질문(\"{question}\")은 마케팅이 답하지 않고 담당자 연락으로 안내했습니다. 답을 준비해 연락합니다."
+
+# 요청에서 시작할 때 덧붙이는 짧은 단계 안내
+stage_hints:
+  결정: "결정 단계이므로 {product}견적과 일정도 함께 준비합니다."
+  검토: "검토 단계이므로 {product}도입 사례 글을 함께 보냅니다."
+  인지: "인지 단계이므로 견적보다 {product}진행 방식 설명부터 합니다."
+
+committee_actions:
+  후원자: "경영진(후원자)이 아직 없습니다. 다음 대표 특강에 초대하면 의사결정이 빨라집니다."
+  구매자: "HR·교육 담당자(구매자)가 아직 없습니다. HR 담당자 특강에 초대해 실행 담당을 확보합니다."

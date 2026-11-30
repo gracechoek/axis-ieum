@@ -1,0 +1,29 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+  body { @apply bg-canvas text-ink text-sm; font-feature-settings: "tnum" 0; letter-spacing: -0.003em; }
+  .num { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+  ::selection { background: #DCE9E0; }
+  *:focus-visible { outline: 2px solid #1D5F3A; outline-offset: 2px; border-radius: 6px; }
+}
+
+@layer components {
+  .card { @apply bg-white rounded-xl border border-line shadow-card; }
+  .eyebrow { @apply text-2xs font-semibold uppercase tracking-[0.08em] text-ink-3; }
+  .btn { @apply inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap; }
+  .btn-primary { @apply btn bg-brand text-white hover:bg-brand-600; }
+  .btn-secondary { @apply btn bg-white text-ink border border-line hover:bg-canvas; }
+  .btn-ghost { @apply btn text-ink-2 hover:bg-canvas hover:text-ink; }
+  .input { @apply h-8 px-3 rounded-lg border border-line bg-white text-sm placeholder:text-ink-4 focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand/50; }
+  .kbd { @apply inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded border border-line bg-canvas text-2xs text-ink-3 font-medium; }
+  .th { @apply text-left text-2xs font-semibold uppercase tracking-[0.06em] text-ink-3 px-4 h-9 border-b border-line bg-[#FBFBFA] whitespace-nowrap; }
+  .td { @apply px-4 h-11 border-b border-line/70 text-sm whitespace-nowrap; }
+  .row-hover { @apply hover:bg-[#FAFAF8] cursor-pointer transition-colors; }
+}
+
+.mail-body p { margin: 0 0 14px; }
+.scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
+.scroll-thin::-webkit-scrollbar-thumb { background: #DEDDD8; border-radius: 8px; }

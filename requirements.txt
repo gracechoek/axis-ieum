@@ -1,0 +1,2 @@
+# 의존성은 pyproject.toml 한 곳에서 관리합니다. 이 파일은 pip install -r 호환용입니다.
+-e .[dev]

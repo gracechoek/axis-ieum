@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ieum-followup"
+version = "0.4.0"
+description = "이음러닝 행사 후속 관리 자동화 (FF 프로젝트 RFP 04)"
+requires-python = ">=3.11"
+dependencies = [
+  "openpyxl==3.1.5",
+  "pandas==3.1.1",
+  "PyYAML==6.0.4",
+  "fastapi==0.115.4",
+  "uvicorn==0.32.0",
+  "segno==1.6.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0", "httpx==0.27.2"]
+
+[project.scripts]
+ieum = "ieum.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]
+pythonpath = ["src"]

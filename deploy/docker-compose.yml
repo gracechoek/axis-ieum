@@ -1,0 +1,10 @@
+services:
+  followup:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    image: ieum-followup:local
+    ports: ["8600:8600"]
+    environment:
+      IEUM_DEPLOYMENT: ieum
+    volumes:
+      - ../var:/app/var                              # SQLite · 발송 기록 유지
+      - ../data/customer:/app/data/customer:ro       # 고객 데이터 (업체 제공, 저장소에 없음)
