@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import clsx from "clsx";
 import {
-  BarChart3, BookOpenText, CalendarRange, Inbox, LayoutDashboard, QrCode, Search, ShieldCheck, Target, Users,
+  BarChart3, BookOpenText, CalendarRange, Inbox, LayoutDashboard, Network, QrCode, Search, ShieldCheck, Target, Users,
 } from "lucide-react";
 import { useApi, useAsOf } from "../lib/api";
 
@@ -20,7 +20,10 @@ const NAV: { group: string; items: { to: string; label: string; icon: ReactNode;
     { to: "/contacts", label: "연락처 · 계정", icon: <Users size={16} /> },
     { to: "/content", label: "콘텐츠", icon: <BookOpenText size={16} /> },
   ] },
-  { group: "인사이트", items: [{ to: "/analytics", label: "분석", icon: <BarChart3 size={16} /> }] },
+  { group: "인사이트", items: [
+    { to: "/analytics", label: "분석", icon: <BarChart3 size={16} /> },
+    { to: "/graph", label: "온톨로지 그래프", icon: <Network size={16} /> },
+  ] },
   { group: "설정", items: [{ to: "/policies", label: "정책", icon: <ShieldCheck size={16} /> }] },
 ];
 

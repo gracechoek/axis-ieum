@@ -378,6 +378,11 @@ def analytics_view(as_of: str | None = None):
                 "segments": ontology.segments(registry, d, {h["email"] for h in store.handoffs(conn)})}
 
 
+@app.get("/api/ontology/graph")
+def ontology_graph(as_of: str | None = None):
+    return ontology.graph(registry, _as_of(as_of), cache.scores(_as_of(as_of)))
+
+
 @app.get("/api/policies")
 def policies():
     return {"approval": policy.policies()["approval"]["rules"], "frequency": policy.policies()["frequency"],

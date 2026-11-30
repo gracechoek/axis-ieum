@@ -240,3 +240,81 @@ def schema() -> dict:
                             for q in question_map()],
         "industries": o["industries"],
     }
+
+
+# ── 그래프 (화면의 온톨로지 그래프용) ─────────────────────────────────────
+
+CLASS_LABEL = {"Contact": "연락처", "Account": "계정", "Industry": "업종군", "BuyingRole": "구매 역할",
+               "BuyingStage": "구매 단계", "Topic": "관심 주제", "Product": "제품", "Event": "행사", "Question": "질문", "Article": "발행 글"}
+EDGE_LABEL = REL | {"inStage": "구매 단계(추론)", "attended": "참석"}
+
+
+def graph(registry: Registry, as_of: date, scores: dict) -> dict:
+    """인스턴스 그래프(ABox): 기준일까지 참석한 연락처와 그 계정, 그리고 이들을 해석하는 통제 어휘 노드.
+
+    scores는 {email: LeadScore}. 리드 여부 · 우선순위는 리드 기준(점수 · 명시적 요청)에서 가져오며,
+    온톨로지는 관계와 근거만 더합니다. 행사 · 질문은 노드가 아니라 연락처의 속성(트리플)으로만 둡니다.
+    """
+    from ieum.core.content import question
+    o = ontology()
+    nodes, edges, seen = {}, [], set()
+
+    def node(nid: str, cls: str, label: str, **props):
+        nodes.setdefault(nid, {"id": nid, "cls": cls, "label": label, "props": props})
+        return nid
+
+    def edge(s: str, rel: str, t: str):
+        if (s, rel, t) not in seen:
+            seen.add((s, rel, t))
+            edges.append({"s": s, "rel": rel, "t": t})
+
+    for p in o["topic_products"]:
+        for prod in o["topic_products"][p]:
+            edge(node(f"topic:{p}", "Topic", p), "addressedBy", node(f"product:{prod}", "Product", prod))
+
+    for p in registry.people.values():
+        past = [a for a in p.attendances if a.attended and registry.event(a.event_id)["event_date"] <= as_of]
+        if not past:
+            continue
+        ins = person_insight(p, registry, as_of)
+        s = scores.get(p.email)
+        lead = bool(s and s.qualified)
+        sales_q = [text for _, qid, text in _questions_by(p, registry, as_of) if question(qid).get("needs_sales")]
+        cid = node(f"contact:{p.email}", "Contact", p.name, email=p.email, title=p.title, company=p.company,
+                   audience=p.audience, consent=p.consent, lead=lead, tier=s.tier if lead else None,
+                   tier_label=s.tier_label if lead else None, score=s.total if s else 0, stage=ins["stage"],
+                   events=[registry.event(a.event_id)["event_name"] for a in past],
+                   questions=[text for _, _, text in _questions_by(p, registry, as_of)],
+                   sales_question=bool(sales_q), next_action=ins["next_action"])
+        acc = node(f"account:{p.company_key}", "Account", p.company)
+        edge(cid, "worksFor", acc)
+        if ins["buying_role"]:
+            edge(cid, "hasRole", node(f"role:{ins['buying_role']}", "BuyingRole", ins["buying_role"]))
+        if ins["stage"]:
+            edge(cid, "inStage", node(f"stage:{ins['stage']}", "BuyingStage", ins["stage"]))
+        topics = {path[-3]["node"] for pr in ins["products"] for path in pr["paths"]}
+        topics |= {t for t in p.declared_interests}
+        for t in sorted(topics):
+            edge(cid, "interestedIn", node(f"topic:{t}", "Topic", t))
+
+    for nid in [n for n in nodes if n.startswith("account:")]:
+        key = nid.split(":", 1)[1]
+        a = account_insight(key, registry, as_of)
+        nodes[nid]["props"] = {"sector": a["sector"], "industry": a["industry"], "stage": a["stage"],
+                               "missing_core": a["missing_core"], "action": a["action"],
+                               "members": sum(len(v) for v in a["roles"].values())}
+        if a["sector"]:
+            edge(nid, "inIndustry", node(f"sector:{a['sector']}", "Industry", a["sector"]))
+        for role in a["missing_core"]:
+            edge(nid, "lacks", node(f"role:{role}", "BuyingRole", role))
+
+    leads = {n["id"] for n in nodes.values() if n["cls"] == "Contact" and n["props"]["lead"]}
+    return {
+        "nodes": list(nodes.values()), "edges": edges,
+        "classes": [{"name": k, "label": CLASS_LABEL.get(k, k), "desc": v["desc"]} for k, v in o["concepts"].items()],
+        "relations": [r | {"label": EDGE_LABEL.get(r["name"], r["name"])} for r in o["relations"]]
+                     + [{"name": "inStage", "from": "Contact", "to": "BuyingStage", "label": EDGE_LABEL["inStage"],
+                         "derived": "asked ∘ indicates (가장 앞선 단계)"}],
+        "edge_labels": EDGE_LABEL, "class_labels": CLASS_LABEL,
+        "stats": {"leads": len(leads)}, "reviewed": o["reviewed"],
+    }

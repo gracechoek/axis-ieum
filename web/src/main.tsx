@@ -15,6 +15,7 @@ import Contacts from "./pages/Contacts";
 import ContactDetail from "./pages/ContactDetail";
 import Content from "./pages/Content";
 import Analytics from "./pages/Analytics";
+import Graph from "./pages/Graph";
 import Policies from "./pages/Policies";
 import Onsite from "./pages/Onsite";
 import Ticket from "./pages/Ticket";
@@ -47,6 +48,7 @@ function App() {
                 <Route path="contacts/:email" element={<ContactDetail />} />
                 <Route path="content" element={<Content />} />
                 <Route path="analytics" element={<Analytics />} />
+                <Route path="graph" element={<Graph />} />
                 <Route path="policies" element={<Policies />} />
               </Route>
             </Routes>

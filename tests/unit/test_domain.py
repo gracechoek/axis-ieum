@@ -422,3 +422,20 @@ def test_newsletter_only_goes_to_consenting_people_and_matches_topic(registry):
     for s in segments:
         if s.topic != newsletter.GENERAL:
             assert all(a["topic"] == s.topic for a in s.articles)
+
+
+def test_ontology_graph_matches_lead_criteria():
+    """그래프의 리드 표시는 리드 기준과 같고, 기준일 이후 행사 참석자는 들어가지 않습니다."""
+    from datetime import date
+    from ieum.core import ontology, scoring
+    from ieum.core.records import build_registry
+    reg = build_registry()
+    d = date(2026, 9, 30)
+    scores = scoring.score_all(reg, d)
+    g = ontology.graph(reg, d, scores)
+    ids = {n["id"] for n in g["nodes"]}
+    assert all(e["s"] in ids and e["t"] in ids for e in g["edges"])
+    leads = {n["props"]["email"] for n in g["nodes"] if n["cls"] == "Contact" and n["props"]["lead"]}
+    assert leads == {e for e, s in scores.items() if s.qualified}
+    early = ontology.graph(reg, date(2026, 7, 1), scoring.score_all(reg, date(2026, 7, 1)))
+    assert sum(n["cls"] == "Contact" for n in early["nodes"]) < sum(n["cls"] == "Contact" for n in g["nodes"])
