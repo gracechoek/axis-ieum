@@ -13,6 +13,7 @@ make demo      # 데모 상태 (2026년 3분기 행사 6건 + 예정 행사 E07)
 make run       # http://localhost:8600
 make test      # 단위·통합 테스트 40개
 make e2e       # 브라우저로 시연 흐름 점검 (서버 실행 중)
+make agents-eval  # AI 에이전트(현장 메모, 사전 질문 분류) 평가. .env에 LLM 키가 없으면 규칙으로
 ```
 
 `make help`로 전체 명령을 봅니다. 컨테이너: `make docker-build && make docker-up`.
@@ -35,6 +36,9 @@ src/ieum/
     scoring · ontology · sales               판단: 우선순위 P1~P5 · 근거 경로 · 리드 카드
     policy · pipeline                        승인 정책 · 여정 실행 · 발송 간격 · 리드 재평가
     analytics · metrics · newsletter         목표 대비 지표 · 효과 리포트 · 뉴스레터
+  agents/                     AI 에이전트 (자유 서술만 맡음, 키가 없으면 규칙으로 동작)
+    note_triage, question_triage            현장 메모 속 요청, 새 사전 질문 분류
+    llm, runtime, evaluate                 Anthropic, OpenAI, Gemini, 실행 기록, 보류 세트 평가
   connectors/                 고객 시스템 연결
     customer_files.py                        명단 · 설문 · 글 · 연락 기록 (엑셀)
     registration_admin.py                    기존 신청 어드민 트리거 → 입장 코드 · QR

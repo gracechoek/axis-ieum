@@ -18,6 +18,21 @@ FIELDS = {
 }
 
 
+def sign(body: bytes, secret: str) -> str:
+    """기존 신청 시스템이 요청에 붙일 서명. X-Signature: sha256=<hex>"""
+    import hashlib
+    import hmac
+    return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def verify_signature(body: bytes, signature: str | None, secret: str | None) -> bool:
+    """비밀값이 없으면(개발, 데모) 통과. 있으면 서명이 정확히 맞아야 합니다."""
+    import hmac
+    if not secret:
+        return True
+    return bool(signature) and hmac.compare_digest(sign(body, secret), signature)
+
+
 def receive(conn, event_id: str, rows: list[dict], source: str, at: str) -> dict:
     """신청 명단을 받아 저장하고, 참가자별 입장 코드와 QR 주소를 돌려줍니다. 같은 사람이 다시 오면 갱신합니다."""
     before = {r["email"] for r in store.registrations(conn, event_id)}

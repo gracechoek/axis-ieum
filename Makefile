@@ -3,7 +3,7 @@ PY      ?= .venv/bin/python
 AS_OF   ?= 2026-09-30
 PORT    ?= 8600
 
-.PHONY: help setup demo reports run dev web test e2e diagram docker-build docker-up clean
+.PHONY: help setup demo reports run dev web test e2e diagram docker-build docker-up clean agents-eval
 
 help:            ## 명령 목록
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -32,6 +32,9 @@ test:            ## 단위·통합 테스트
 
 e2e:             ## 브라우저 시연 흐름 점검 (서버가 떠 있어야 함, playwright 필요)
 	$(PY) tests/e2e/demo_flow.py --base http://localhost:$(PORT)
+
+agents-eval:     ## 에이전트(현장 메모, 사전 질문 분류) 보류 세트 평가. LLM 키가 없으면 규칙으로
+	$(PY) -m ieum agents-eval
 
 diagram:         ## 아키텍처 그림 다시 렌더링 → docs/architecture/architecture.png
 	$(PY) scripts/render_architecture.py

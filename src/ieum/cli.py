@@ -159,7 +159,13 @@ def main():
     p.add_argument("event_id")
     p.set_defaults(func=cmd_samples)
     sub.add_parser("report").set_defaults(func=cmd_report)
+    p = sub.add_parser("agents-eval", help="현장 메모, 사전 질문 분류 에이전트를 보류 세트로 평가")
+    p.add_argument("--rule", action="store_true", help="LLM 키가 있어도 규칙으로만 평가")
     args = parser.parse_args()
+    if args.command == "agents-eval":
+        from ieum.agents import evaluate
+        print(evaluate.report(evaluate.run(client=None if args.rule else "auto")))
+        return
     from ieum.connectors.customer_files import CustomerDataMissing
     try:
         registry = build_registry()

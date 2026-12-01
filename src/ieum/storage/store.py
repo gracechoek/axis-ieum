@@ -70,6 +70,42 @@ CREATE TABLE IF NOT EXISTS staff_notes (
     follow_up INTEGER NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS agent_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent TEXT NOT NULL,
+    mode TEXT NOT NULL,              -- llm | rule
+    status TEXT NOT NULL,            -- ok | rejected | fallback | error
+    subject TEXT,
+    output TEXT,
+    trace TEXT,
+    note TEXT,
+    started_at TEXT NOT NULL,
+    ms INTEGER
+);
+CREATE TABLE IF NOT EXISTS question_triage (
+    text TEXT PRIMARY KEY,           -- 질문 원문 (공백 정리)
+    question_id TEXT,                -- question_map의 id, 맞는 게 없으면 NULL
+    needs_sales INTEGER NOT NULL,
+    confidence REAL NOT NULL,
+    reason TEXT,
+    mode TEXT NOT NULL,
+    reviewed INTEGER NOT NULL DEFAULT 0,
+    run_id INTEGER,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT,
+    detail TEXT
+);
+CREATE TABLE IF NOT EXISTS idempotency (
+    key TEXT PRIMARY KEY,
+    response TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS handoffs (
     email TEXT NOT NULL,
     event_id TEXT NOT NULL,
@@ -98,10 +134,23 @@ def connect(path: Path | None = None):
     conn = sqlite3.connect(path, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    _migrate(conn)
     try:
         yield conn
     finally:
         conn.close()
+
+
+TRIAGE_AUTO_CONFIDENCE = 0.8   # 이 이상이면 검수 전에도 개인화에 씁니다. 낮으면 검수 후에만.
+_NOTE_COLUMNS = {"request": "TEXT", "evidence": "TEXT", "ai_mode": "TEXT", "ai_run": "INTEGER"}
+
+
+def _migrate(conn) -> None:
+    """이미 만든 DB에도 새 열을 더합니다 (CREATE TABLE IF NOT EXISTS는 열을 추가하지 않음)."""
+    have = {r[1] for r in conn.execute("PRAGMA table_info(staff_notes)")}
+    for col, kind in _NOTE_COLUMNS.items():
+        if col not in have:
+            conn.execute(f"ALTER TABLE staff_notes ADD COLUMN {col} {kind}")
 
 
 def _now() -> str:
@@ -248,14 +297,83 @@ def check_in(conn, token: str, at: str | None = None) -> bool:
     return cur.rowcount == 1
 
 
-def add_note(conn, event_id: str, email: str, staff: str, note: str, follow_up: bool, at: str | None = None) -> None:
-    conn.execute("INSERT INTO staff_notes (event_id, email, staff, note, follow_up, created_at) VALUES (?,?,?,?,?,?)",
-                 (event_id, email, staff, note, int(follow_up), at or _now()))
+def add_note(conn, event_id: str, email: str, staff: str, note: str, follow_up: bool, at: str | None = None,
+             request: str | None = None, evidence: str | None = None, ai_mode: str | None = None,
+             ai_run: int | None = None) -> int:
+    """request: 메모에서 찾은 명시적 요청(quote, brochure, meeting). evidence는 메모 안의 근거 문구."""
+    cur = conn.execute("INSERT INTO staff_notes (event_id, email, staff, note, follow_up, created_at, request, evidence, "
+                       "ai_mode, ai_run) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                       (event_id, email, staff, note, int(follow_up), at or _now(), request, evidence, ai_mode, ai_run))
+    return cur.lastrowid
+
+
+# ── 에이전트, 감사 기록 ─────────────────────────────────────────────────
+
+def save_agent_run(conn, agent: str, mode: str, status: str, subject: str | None, output, trace, note: str | None,
+                   started_at: str, ms: int) -> int:
+    cur = conn.execute("INSERT INTO agent_runs (agent, mode, status, subject, output, trace, note, started_at, ms) "
+                       "VALUES (?,?,?,?,?,?,?,?,?)",
+                       (agent, mode, status, subject, json.dumps(output, ensure_ascii=False, default=str),
+                        json.dumps(trace, ensure_ascii=False, default=str), note, started_at, ms))
+    return cur.lastrowid
+
+
+def agent_runs(conn, agent: str | None = None, limit: int = 50) -> list[dict]:
+    sql, args = "SELECT * FROM agent_runs", []
+    if agent:
+        sql, args = sql + " WHERE agent = ?", [agent]
+    rows = conn.execute(sql + " ORDER BY id DESC LIMIT ?", args + [limit]).fetchall()
+    return [dict(r) | {"output": json.loads(r["output"] or "null"), "trace": json.loads(r["trace"] or "[]")} for r in rows]
+
+
+def save_question_triage(conn, text: str, question_id: str | None, needs_sales: bool, confidence: float,
+                         reason: str, mode: str, run_id: int | None) -> None:
+    conn.execute("INSERT INTO question_triage (text, question_id, needs_sales, confidence, reason, mode, run_id, created_at) "
+                 "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(text) DO UPDATE SET question_id=excluded.question_id, "
+                 "needs_sales=excluded.needs_sales, confidence=excluded.confidence, reason=excluded.reason, "
+                 "mode=excluded.mode, run_id=excluded.run_id, reviewed=0",
+                 (text, question_id, int(needs_sales), confidence, reason, mode, run_id, _now()))
+
+
+def question_triage(conn, text: str | None = None) -> list[dict]:
+    if text is not None:
+        rows = conn.execute("SELECT * FROM question_triage WHERE text = ?", (text,)).fetchall()
+    else:
+        rows = conn.execute("SELECT * FROM question_triage ORDER BY reviewed, confidence, created_at DESC").fetchall()
+    return [dict(r) | {"needs_sales": bool(r["needs_sales"]), "reviewed": bool(r["reviewed"])} for r in rows]
+
+
+def review_question_triage(conn, text: str, question_id: str | None, needs_sales: bool) -> None:
+    """사람이 분류를 확정하거나 고칩니다."""
+    conn.execute("UPDATE question_triage SET question_id=?, needs_sales=?, reviewed=1 WHERE text=?",
+                 (question_id, int(needs_sales), text))
+
+
+def audit(conn, actor: str, action: str, target: str | None = None, detail: dict | None = None) -> None:
+    conn.execute("INSERT INTO audit_log (at, actor, action, target, detail) VALUES (?,?,?,?,?)",
+                 (_now(), actor, action, target, json.dumps(detail or {}, ensure_ascii=False, default=str)))
+
+
+def audit_log(conn, limit: int = 100) -> list[dict]:
+    rows = conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    return [dict(r) | {"detail": json.loads(r["detail"] or "{}")} for r in rows]
+
+
+def idempotent_response(conn, key: str) -> dict | None:
+    r = conn.execute("SELECT response FROM idempotency WHERE key = ?", (key,)).fetchone()
+    return json.loads(r["response"]) if r else None
+
+
+def remember_response(conn, key: str, response: dict) -> None:
+    conn.execute("INSERT OR IGNORE INTO idempotency (key, response, created_at) VALUES (?,?,?)",
+                 (key, json.dumps(response, ensure_ascii=False, default=str), _now()))
 
 
 def form_data(conn) -> dict:
     """통합 기록에 합칠 표준 신청 양식 데이터."""
-    return {"registrations": registrations(conn), "notes": notes(conn)}
+    triage = {r["text"]: r["question_id"] for r in question_triage(conn)
+              if r["question_id"] and (r["reviewed"] or r["confidence"] >= TRIAGE_AUTO_CONFIDENCE)}
+    return {"registrations": registrations(conn), "notes": notes(conn), "triage": triage}
 
 
 def notes(conn, event_id: str | None = None, email: str | None = None) -> list[dict]:

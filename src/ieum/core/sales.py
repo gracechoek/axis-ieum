@@ -47,7 +47,8 @@ def build_card(person: Person, lead: scoring.LeadScore, registry: Registry, sent
                      "adoption": s.adoption, "wanted_topic": s.wanted_topic, "wants_contact": s.wants_contact}
                     for s in person.surveys],
         "prior_contacts": [f"{c.contacted_on} {c.method} · {c.memo} → {c.result}" for c in person.contacts],
-        "staff_notes": [{"date": n.created_on.isoformat(), "staff": n.staff, "note": n.note, "follow_up": n.follow_up}
+        "staff_notes": [{"date": n.created_on.isoformat(), "staff": n.staff, "note": n.note, "follow_up": n.follow_up,
+                         "request": n.request, "evidence": n.evidence}
                         for n in person.staff_notes],
         "consent_sales": person.consent_sales,
         "sent": [f"{d['scheduled_on']} {d['subject']}" for d in sent],

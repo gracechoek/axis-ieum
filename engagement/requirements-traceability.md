@@ -34,4 +34,8 @@
 | 온톨로지 추론 (설명 · 접근 방식) | `core/ontology`, `deployments/ieum/config/ontology.yaml` | `test_ontology_mappings_cover_the_data`, `test_insight_paths_explain_the_stage`, `test_next_action_never_discourages_contact` | ✅ 매핑은 검수 전 |
 | 구매 위원회 · 초대 추천 | `core/ontology.invite_recommendations`, `core/pipeline.create_invites` | `test_buying_committee_gaps`, `test_invite_recommendations_follow_the_rules`, `test_invite_drafts_pass_style_and_hide_colleagues`, `test_invites_respect_gap_and_event_deadline` | ✅ |
 | 데모 가정은 성과에서 제외 | `core/analytics.is_simulated` | `test_simulated_lead_closures_are_excluded_from_sla` | ✅ |
+| 현장 메모 속 요청을 P1로 (체크 누락 대비) | `agents/note_triage`, `scoring.score` | `test_note_request_makes_p1_without_the_checkbox`, `test_note_rules_find_explicit_requests_and_respect_negation`, `test_note_llm_output_must_quote_the_note` | ✅ 규칙, LLM 둘 다 |
+| 새 사전 질문 분류 (E07 이후) | `agents/question_triage`, `store.question_triage`, 연동 수신 시 자동 실행 | `test_question_kind_decides_needs_sales_not_the_model`, `test_confirmed_triage_feeds_personalisation`, `test_triaged_question_reaches_the_registry` | 🔶 검수 화면은 다음 작업 (API는 있음) |
+| 연동 서명, 재시도 안전, 감사 기록 | `connectors/registration_admin`, `store.audit`, `idempotency` | `test_signature_is_required_only_when_secret_is_set`, `test_idempotency_and_audit`, `test_api_rejects_unsigned_requests_when_secret_is_set` | ✅ |
+| LLM 제공자 3종 (키 없으면 규칙) | `agents/llm` | `test_openai_tool_loop_passes_reasoning_back_and_disables_store`, `test_gemini_keeps_thought_signature`, `test_provider_error_falls_back_to_rules`, `test_provider_selection` | ✅ 실제 API 호출은 키를 넣은 환경에서 확인 필요 |
 | 메일 발송 도구 연동 | `core/pipeline.send_approved` (지금은 `var/outbox` 기록) | — | ⏳ |

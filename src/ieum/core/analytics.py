@@ -14,7 +14,7 @@ from ieum.storage import store
 from ieum.settings import question_map
 from ieum.core.drafts import KIND_FOLLOWUP, KIND_THANKS, KIND_THANKS_OPS
 from ieum.connectors.customer_files import load_rosters
-from ieum.core.records import Registry
+from ieum.core.records import REQUEST_LABELS, Registry
 
 THANKS_KINDS = {KIND_THANKS, KIND_THANKS_OPS}
 EXPLICIT_TAGS = {"질문 답변", "영업 답변 예정", "재참석", "행사 후기 글"}
@@ -223,7 +223,8 @@ def timeline(conn, registry: Registry, person) -> list[dict]:
                       "title": f"개별 연락 · {c.method}", "detail": f"{c.memo} → {c.result}"})
     for n in person.staff_notes:
         items.append({"date": n.created_on.isoformat(), "type": "note",
-                      "title": f"현장 메모 · {n.staff}" + (" · 후속 연락 약속" if n.follow_up else ""), "detail": n.note})
+                      "title": f"현장 메모, {n.staff}" + (", 후속 연락 약속" if n.follow_up else "")
+                      + (f", 메모에서 {REQUEST_LABELS.get(n.request, n.request)} 확인" if n.request else ""), "detail": n.note})
     for h in store.handoffs(conn):
         if h["email"] == person.email:
             items.append({"date": h["created_on"], "type": "lead", "title": "영업 전달",

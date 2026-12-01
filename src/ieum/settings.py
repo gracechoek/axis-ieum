@@ -11,6 +11,21 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load_env(path: Path) -> None:
+    """.env를 읽어 환경 변수로 둡니다. 이미 있는 값(배포 환경 변수)이 우선합니다. 표준 라이브러리만 씁니다."""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.split(" #")[0].strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_env(ROOT / ".env")
 DEPLOYMENT = os.environ.get("IEUM_DEPLOYMENT", "ieum")                                  # 고객 배포 이름
 CONFIG_DIR = Path(os.environ.get("IEUM_CONFIG_DIR", ROOT / "deployments" / DEPLOYMENT / "config"))
 DATA_DIR = Path(os.environ.get("IEUM_DATA_DIR", ROOT / "data" / "customer"))            # 고객 원본 데이터 (읽기 전용)

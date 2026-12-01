@@ -88,13 +88,18 @@ def score(person: Person, registry: Registry, as_of: date) -> LeadScore:
     t = m["triggers"]
     onsite = (any(c.contacted_on and c.contacted_on <= as_of and any(w in c.memo for w in _ONSITE_REQUEST)
                   for c in person.contacts))
-    staff = any(n.follow_up and n.created_on <= as_of for n in person.staff_notes)
+    staff = any((n.follow_up or n.request) and n.created_on <= as_of for n in person.staff_notes)
     contact = any(s.wants_contact for s in surveys)
     sales_q = any(a.question_id and question(a.question_id).get("needs_sales") for a in asked)
     triggers = ([t["onsite_request"]] if onsite else []) + ([t["staff_follow_up"]] if staff else []) \
         + ([t["contact_request"]] if contact else []) + ([t["sales_question"]] if sales_q else [])
     for trig in triggers:
         signals.append(Signal(trig, 0, "trigger"))
+    from ieum.core.records import REQUEST_LABELS
+    for n in person.staff_notes:
+        if n.request and n.created_on <= as_of:
+            quote = f" (메모: \"{n.evidence}\")" if n.evidence else ""
+            signals.append(Signal(f"현장 메모에서 {REQUEST_LABELS.get(n.request, n.request)} 확인{quote}", 0, "trigger"))
 
     # 고객 우선순위: 가장 강한 신호 하나로 P1~P5를 정합니다.
     tier = (1 if onsite or staff else 2 if contact else 3 if positive else 4 if asked

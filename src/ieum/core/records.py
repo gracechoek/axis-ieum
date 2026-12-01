@@ -44,6 +44,9 @@ class Contact:
     result: str
 
 
+REQUEST_LABELS = {"quote": "견적 요청", "brochure": "소개서 요청", "meeting": "미팅 요청"}
+
+
 @dataclass
 class StaffNote:
     event_id: str
@@ -51,6 +54,8 @@ class StaffNote:
     staff: str
     note: str
     follow_up: bool
+    request: str | None = None      # 메모에서 찾은 명시적 요청: quote | brochure | meeting
+    evidence: str | None = None     # 그 판단의 근거가 된 메모 속 문구
 
 
 @dataclass
@@ -103,10 +108,13 @@ def audience_for(title: str | None) -> str | None:
     return None
 
 
-def question_id_for(text: str | None) -> str | None:
+def question_id_for(text: str | None, triage: dict[str, str] | None = None) -> str | None:
+    """질문 원문 → 19종 id. 원문이 그대로 같으면 바로, 아니면 질문 분류 에이전트가 확정한 결과(triage)를 씁니다."""
     if not text:
         return None
-    return next((q["id"] for q in question_map() if q["text"] == text.strip()), None)
+    text = text.strip()
+    exact = next((q["id"] for q in question_map() if q["text"] == text), None)
+    return exact or (triage or {}).get(text)
 
 
 @dataclass
@@ -191,11 +199,12 @@ def build_registry(data_dir=DATA_DIR, form: dict | None = None) -> Registry:
         person.declared_interests = list(dict.fromkeys(person.declared_interests + r["interests"]))
         person.attendances = [a for a in person.attendances if a.event_id != r["event_id"]]
         person.attendances.append(Attendance(r["event_id"], bool(r["checked_in_at"]), r["question"],
-                                             question_id_for(r["question"])))
+                                             question_id_for(r["question"], form.get("triage"))))
     for n in form["notes"]:
         if n["email"] in people:
             people[n["email"]].staff_notes.append(StaffNote(
-                n["event_id"], date.fromisoformat(n["created_at"][:10]), n["staff"], n["note"], n["follow_up"]))
+                n["event_id"], date.fromisoformat(n["created_at"][:10]), n["staff"], n["note"], n["follow_up"],
+                n.get("request"), n.get("evidence")))
 
     survey = ingest.load_survey(data_dir)
     identified = survey["email"].isin(people.keys())

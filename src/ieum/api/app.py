@@ -3,14 +3,19 @@
 실행: make run  (= uvicorn ieum.api.app:app --port 8600, web/dist가 있으면 같은 포트에서 화면도 제공)
 """
 
+import json
+import os
 from datetime import date
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from ieum.agents import llm as agent_llm
+from ieum.agents.note_triage import triage_note
+from ieum.agents.question_triage import triage_question
 from ieum.core import analytics, content, ontology, pipeline, policy, sales, scoring, style
 from ieum.connectors import registration_admin as integration
 from ieum.storage import store
@@ -232,19 +237,24 @@ def message_action(message_id: str, action: str):
         if action == "approve" and rows and rows[0]["level"] == policy.BLOCK:
             raise HTTPException(409, "글쓰기 기준 위반을 수정해야 승인할 수 있습니다.")
         store.set_status(conn, [message_id], status)
+        store.audit(conn, "검토자", f"message.{action}", message_id)
     return {"ok": True, "status": status}
 
 
 @app.post("/api/review/approve-auto")
 def review_approve_auto(event: str | None = None):
     with store.connect() as conn:
-        return {"approved": pipeline.approve_auto(conn, cache, event)}
+        n = pipeline.approve_auto(conn, cache, event)
+        store.audit(conn, "검토자", "review.approve_auto", event or "전체", {"approved": n})
+        return {"approved": n}
 
 
 @app.post("/api/review/send")
 def review_send(event: str | None = None):
     with store.connect() as conn:
-        return {"sent": pipeline.send_approved(conn, event)}
+        n = pipeline.send_approved(conn, event)
+        store.audit(conn, "검토자", "review.send", event or "전체", {"sent": n})
+        return {"sent": n}
 
 
 # ── 연락처 · 계정 ───────────────────────────────────────────────────────
@@ -416,13 +426,55 @@ class IntegrationPayload(BaseModel):
     rows: list[dict]
 
 
+def _verify(raw: bytes, signature: str | None) -> None:
+    """IEUM_HOOK_SECRET이 있으면 서명을 요구합니다. 없으면 개발, 데모 모드로 통과시킵니다."""
+    if not integration.verify_signature(raw, signature, os.environ.get("IEUM_HOOK_SECRET")):
+        raise HTTPException(401, "서명이 맞지 않습니다. X-Signature: sha256=<HMAC-SHA256(본문, IEUM_HOOK_SECRET)>")
+
+
+def _triage_new_questions(conn, rows: list[dict]) -> list[dict]:
+    """19종과 글자가 다른 사전 질문을 분류해 둡니다. 확신도가 낮으면 검수 대기로 남습니다."""
+    from ieum.core.records import question_id_for
+    done = []
+    for text in dict.fromkeys((r.get("question") or "").strip() for r in rows):
+        if not text or question_id_for(text) or store.question_triage(conn, text):
+            continue
+        out, mode, run_id = triage_question(text, conn=conn)
+        store.save_question_triage(conn, text, out["question_id"], out["needs_sales"], float(out["confidence"]),
+                                   out.get("reason", ""), mode, run_id)
+        done.append({"question": text, **out, "mode": mode,
+                     "applied": bool(out["question_id"]) and out["confidence"] >= store.TRIAGE_AUTO_CONFIDENCE})
+    return done
+
+
 @app.post("/api/integrations/registrations/{event_id}")
-def receive_registrations(event_id: str, body: IntegrationPayload, as_of: str | None = None):
-    """기존 신청 시스템의 트리거. 신청 명단을 받아 연락처에 합치고 입장 코드 · QR 주소를 돌려줍니다."""
+async def receive_registrations(event_id: str, request: Request, as_of: str | None = None,
+                                x_signature: str | None = Header(None),
+                                idempotency_key: str | None = Header(None)):
+    """기존 신청 시스템의 트리거. 신청 명단을 받아 연락처에 합치고 입장 코드, QR 주소를 돌려줍니다.
+
+    - X-Signature: IEUM_HOOK_SECRET이 설정되어 있으면 필수 (HMAC-SHA256)
+    - Idempotency-Key: 같은 키로 다시 보내면 처음 응답을 그대로 돌려줍니다 (재시도 안전)
+    """
+    raw = await request.body()
+    _verify(raw, x_signature)
+    body = IntegrationPayload(**json.loads(raw or b"{}"))
+    return _receive(event_id, body, as_of, idempotency_key)
+
+
+def _receive(event_id: str, body: IntegrationPayload, as_of: str | None, idempotency_key: str | None = None) -> dict:
     if event_id not in {e["id"] for e in _form_events()}:
         raise HTTPException(404, "연동된 예정 행사가 아닙니다.")
+    key = f"{event_id}:{idempotency_key}" if idempotency_key else None
     with store.connect() as conn:
+        if key and (prev := store.idempotent_response(conn, key)):
+            return prev | {"replayed": True}
         result = integration.receive(conn, event_id, body.rows, body.source, _stamp(as_of))
+        result["triaged_questions"] = _triage_new_questions(conn, body.rows)
+        store.audit(conn, body.source, "integration.registrations", event_id,
+                    {"rows": len(body.rows), "triaged": len(result["triaged_questions"])})
+        if key:
+            store.remember_response(conn, key, result)
     refresh()
     return result
 
@@ -430,8 +482,8 @@ def receive_registrations(event_id: str, body: IntegrationPayload, as_of: str | 
 @app.post("/api/integrations/demo/{event_id}")
 def simulate_registrations(event_id: str, as_of: str | None = None):
     """데모: 기존 신청 시스템이 명단을 보낸 것처럼 시뮬레이션합니다."""
-    return receive_registrations(event_id, IntegrationPayload(source="이음러닝 신청 어드민 (데모 시뮬레이션)",
-                                                              rows=integration.demo_rows(registry)), as_of)
+    return _receive(event_id, IntegrationPayload(source="이음러닝 신청 어드민 (데모 시뮬레이션)",
+                                                 rows=integration.demo_rows(registry)), as_of)
 
 
 @app.get("/api/integrations/schema")
@@ -562,11 +614,17 @@ class Note(BaseModel):
 def add_note(event_id: str, body: Note, as_of: str | None = None):
     if not body.note.strip():
         raise HTTPException(422, "메모 내용을 입력해 주세요.")
+    note = body.note.strip()
     with store.connect() as conn:
-        store.add_note(conn, event_id, body.email, body.staff, body.note.strip(), body.follow_up, _stamp(as_of))
+        out, mode, run_id = triage_note(note, conn=conn, subject=f"{event_id}/{body.email}")
+        request_kind = out["request"] if out["request"] != "none" else None
+        store.add_note(conn, event_id, body.email, body.staff, note, body.follow_up, _stamp(as_of),
+                       request_kind, out.get("evidence") or None, mode, run_id)
+        store.audit(conn, body.staff, "note.add", f"{event_id}/{body.email}",
+                    {"follow_up": body.follow_up, "request": request_kind, "mode": mode})
     refresh()
     handed = False
-    if body.follow_up:
+    if body.follow_up or request_kind:
         # 현장 약속은 바로 영업으로 넘깁니다 (사례 4: 3주 뒤 연락해서 놓침).
         d = _as_of(as_of)
         with store.connect() as conn:
@@ -574,7 +632,60 @@ def add_note(event_id: str, body: Note, as_of: str | None = None):
                 if h.email == body.email and not store.has_handoff(conn, h.email):
                     store.save_handoff(conn, h)
                     handed = True
-    return {"ok": True, "handed_off": handed}
+    return {"ok": True, "handed_off": handed, "detected": request_kind, "evidence": out.get("evidence") or None,
+            "follow_up_promised": out.get("follow_up_promised", False), "mode": mode, "run_id": run_id}
+
+
+# ── 에이전트, 감사 기록 ────────────────────────────────────────────────
+
+class QuestionIn(BaseModel):
+    question: str
+
+
+class TriageReview(BaseModel):
+    text: str
+    question_id: str | None = None
+    needs_sales: bool
+
+
+@app.get("/api/agents")
+def agents_status():
+    with store.connect() as conn:
+        return {"llm": agent_llm.describe(), "runs": store.agent_runs(conn, limit=30),
+                "question_triage": store.question_triage(conn), "auto_confidence": store.TRIAGE_AUTO_CONFIDENCE}
+
+
+@app.post("/api/agents/question-triage")
+def agents_question_triage(body: QuestionIn):
+    """새 사전 질문 하나를 분류해 검수 대기 목록에 넣습니다."""
+    text = body.question.strip()
+    if not text:
+        raise HTTPException(422, "질문을 입력해 주세요.")
+    with store.connect() as conn:
+        out, mode, run_id = triage_question(text, conn=conn)
+        store.save_question_triage(conn, text, out["question_id"], out["needs_sales"], float(out["confidence"]),
+                                   out.get("reason", ""), mode, run_id)
+    return {**out, "mode": mode, "run_id": run_id}
+
+
+@app.post("/api/agents/question-triage/review")
+def agents_question_review(body: TriageReview):
+    """사람이 분류를 확정합니다. 확정한 결과는 확신도와 관계없이 개인화에 씁니다."""
+    if body.question_id and body.question_id not in {q["id"] for q in question_map()}:
+        raise HTTPException(422, "없는 질문 종류입니다.")
+    with store.connect() as conn:
+        if not store.question_triage(conn, body.text):
+            raise HTTPException(404, "분류 기록이 없는 질문입니다.")
+        store.review_question_triage(conn, body.text, body.question_id, body.needs_sales)
+        store.audit(conn, "검토자", "triage.review", body.text[:80], {"question_id": body.question_id})
+    refresh()
+    return {"ok": True}
+
+
+@app.get("/api/audit")
+def audit(limit: int = 100):
+    with store.connect() as conn:
+        return {"entries": store.audit_log(conn, limit)}
 
 
 # ── 화면 ───────────────────────────────────────────────────────────────
