@@ -51,4 +51,11 @@
 | 4 | 시연 흐름에 E07 메모 장면과 새 질문 분류 장면 추가, `tests/e2e/demo_flow.py` 갱신 | | 2시간 |
 | 5 | LLM 키로 `make agents-eval` 실측 후 확신도 기준(0.8) 조정 | | 1시간 |
 
+## Vercel + Supabase (브랜치 `feat/supabase-vercel`, ADR D34~D36)
+
+- 상태: `IEUM_DATABASE_URL`이 있으면 Supabase Postgres, 없으면 SQLite. 같은 데모를 로컬 PostgreSQL 16에서 돌려 SQLite와 결과가 같음을 확인.
+- 고객 데이터: Supabase Storage 비공개 버킷에서 첫 요청 때 받음. 배포 묶음에는 넣지 않음.
+- 보안: Supabase 테이블 전부 RLS, 배포 화면은 Vercel Authentication.
+- 순서와 확인 방법: [deploy-vercel-supabase.md](deploy-vercel-supabase.md)
+
 데모데이 이후: 영업 결과 기록으로 행사별 문의 전환 측정 (추적표 🔶 항목), 실행 시 데이터 품질 점검.

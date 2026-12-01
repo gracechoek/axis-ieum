@@ -26,13 +26,15 @@ def _load_env(path: Path) -> None:
 
 
 _load_env(ROOT / ".env")
+# Vercel 같은 서버리스에서는 /tmp만 쓸 수 있습니다. 상태는 Postgres(IEUM_DATABASE_URL)에 둡니다.
+_WRITABLE = Path("/tmp/ieum") if os.environ.get("VERCEL") else None
 DEPLOYMENT = os.environ.get("IEUM_DEPLOYMENT", "ieum")                                  # 고객 배포 이름
 CONFIG_DIR = Path(os.environ.get("IEUM_CONFIG_DIR", ROOT / "deployments" / DEPLOYMENT / "config"))
-DATA_DIR = Path(os.environ.get("IEUM_DATA_DIR", ROOT / "data" / "customer"))            # 고객 원본 데이터 (읽기 전용)
-VAR_DIR = Path(os.environ.get("IEUM_VAR_DIR", ROOT / "var"))                           # 실행 상태 (git 제외)
+DATA_DIR = Path(os.environ.get("IEUM_DATA_DIR", (_WRITABLE or ROOT / "data") / "customer"))            # 고객 원본 데이터 (읽기 전용)
+VAR_DIR = Path(os.environ.get("IEUM_VAR_DIR", (_WRITABLE or ROOT) / "var"))                           # 실행 상태 (git 제외)
 STATE_DIR = VAR_DIR / "state"                                                          # SQLite
 OUTBOX_DIR = VAR_DIR / "outbox"                                                        # 발송 기록 (메일 도구 연동 전)
-REPORTS_DIR = Path(os.environ.get("IEUM_REPORTS_DIR", ROOT / "reports"))               # 생성 산출물 (엑셀 · 샘플 메일 · 뉴스레터)
+REPORTS_DIR = Path(os.environ.get("IEUM_REPORTS_DIR", (_WRITABLE or ROOT) / "reports"))               # 생성 산출물 (엑셀 · 샘플 메일 · 뉴스레터)
 WEB_DIST = Path(os.environ.get("IEUM_WEB_DIST", ROOT / "web" / "dist"))                # 빌드된 화면
 
 

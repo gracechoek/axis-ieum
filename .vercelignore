@@ -1,0 +1,7 @@
+# 고객 데이터는 업체 제공 자료라 배포 묶음에 넣지 않습니다 (Supabase Storage 비공개 버킷에서 받음)
+data/customer/
+var/
+reports/
+.venv/
+web/node_modules/
+.env

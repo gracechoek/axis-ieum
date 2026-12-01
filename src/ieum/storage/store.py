@@ -1,9 +1,16 @@
-"""승인 상태, 답변 검수, 영업 전달 기록을 SQLite에 보관합니다.
+"""승인 상태, 답변 검수, 영업 전달 기록을 보관합니다.
+
+저장소는 두 가지입니다 (ADR D34).
+- 기본: SQLite 파일 (var/state). 로컬 개발, 테스트, Docker.
+- IEUM_DATABASE_URL이 있으면 Postgres (Supabase). 서버리스(Vercel)처럼 파일이 남지 않는 곳.
+SQL은 두 쪽에서 모두 도는 표준 문법만 씁니다 (UPSERT는 ON CONFLICT, 새 id는 RETURNING).
 
 초안 상태: pending(승인 대기) → approved(승인) → sent(발송 기록), 또는 skipped(보내지 않음).
 """
 
 import json
+import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import date, datetime
@@ -53,7 +60,7 @@ CREATE TABLE IF NOT EXISTS registrations (
     UNIQUE (event_id, email)
 );
 CREATE TABLE IF NOT EXISTS integration_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id {PK},
     event_id TEXT NOT NULL,
     source TEXT NOT NULL,
     received INTEGER NOT NULL,
@@ -62,7 +69,7 @@ CREATE TABLE IF NOT EXISTS integration_log (
     received_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS staff_notes (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id {PK},
     event_id TEXT NOT NULL,
     email TEXT NOT NULL,
     staff TEXT NOT NULL,
@@ -71,7 +78,7 @@ CREATE TABLE IF NOT EXISTS staff_notes (
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS agent_runs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id {PK},
     agent TEXT NOT NULL,
     mode TEXT NOT NULL,              -- llm | rule
     status TEXT NOT NULL,            -- ok | rejected | fallback | error
@@ -94,7 +101,7 @@ CREATE TABLE IF NOT EXISTS question_triage (
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS audit_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id {PK},
     at TEXT NOT NULL,
     actor TEXT NOT NULL,
     action TEXT NOT NULL,
@@ -126,28 +133,96 @@ def default_path() -> Path:
     return STATE_DIR / "ieum.db"
 
 
+def database_url() -> str | None:
+    return os.environ.get("IEUM_DATABASE_URL") or None
+
+
 @contextmanager
 def connect(path: Path | None = None):
+    url = None if path else database_url()
+    if url:
+        conn = _PgConnection(url)
+        try:
+            yield conn
+        finally:
+            conn.close()
+        return
     path = path or default_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     # 자동 커밋: 화면에서 st.rerun()이 블록을 예외로 빠져나가도 쓴 내용이 남도록 합니다.
     conn = sqlite3.connect(path, isolation_level=None)
     conn.row_factory = sqlite3.Row
-    conn.executescript(SCHEMA)
-    _migrate(conn)
+    conn.executescript(SCHEMA.replace("{PK}", "INTEGER PRIMARY KEY AUTOINCREMENT"))
+    _migrate(conn, {r[1] for r in conn.execute("PRAGMA table_info(staff_notes)")})
     try:
         yield conn
     finally:
         conn.close()
 
 
+TABLES = ("drafts", "answer_reviews", "registrations", "integration_log", "staff_notes", "agent_runs",
+          "question_triage", "audit_log", "idempotency", "handoffs")
+
+
+def reset() -> None:
+    """데모 상태를 처음부터. SQLite는 파일을 지우고, Postgres는 테이블을 지웁니다."""
+    url = database_url()
+    if not url:
+        default_path().unlink(missing_ok=True)
+        return
+    conn = _PgConnection(url)
+    try:
+        for t in TABLES:
+            conn.execute(f"DROP TABLE IF EXISTS {t}")
+    finally:
+        conn.close()
+    _PgConnection._ready.discard(url)
+
+
+class _PgConnection:
+    """psycopg 연결을 sqlite3와 같은 모양(execute, ? 자리표시자, 이름으로 읽는 행)으로 씁니다.
+
+    Supabase는 서버리스에서 연결 풀러(Supavisor, 6543 포트, transaction 모드)를 쓰므로 준비된 문장을 끕니다.
+    스키마는 프로세스마다 한 번만 확인합니다.
+    """
+
+    _ready: set[str] = set()
+
+    def __init__(self, url: str):
+        import psycopg
+        from psycopg.rows import dict_row
+        self._conn = psycopg.connect(url, autocommit=True, row_factory=dict_row, prepare_threshold=None)
+        if url not in _PgConnection._ready:
+            for stmt in SCHEMA.replace("{PK}", "BIGSERIAL PRIMARY KEY").split(";"):
+                if stmt.strip():
+                    self._conn.execute(stmt)
+            # Supabase는 public 스키마를 REST API로 엽니다. RLS를 켜 두면 정책이 없는 한 anon 키로 읽을 수 없고,
+            # 이 앱은 테이블 소유자로 접속하므로 영향이 없습니다.
+            for t in TABLES:
+                self._conn.execute(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")
+            have = {r["column_name"] for r in self._conn.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'staff_notes'")}
+            _migrate(self, have)
+            _PgConnection._ready.add(url)
+
+    def execute(self, sql: str, params=()):
+        return self._conn.execute(_to_pg(sql), tuple(params))
+
+    def close(self):
+        self._conn.close()
+
+
+def _to_pg(sql: str) -> str:
+    """sqlite 자리표시자(?)를 psycopg 자리표시자(%s)로. 문자열 안의 %는 %%로 둡니다."""
+    return re.sub(r"\?", "%s", sql.replace("%", "%%"))
+
+
 TRIAGE_AUTO_CONFIDENCE = 0.8   # 이 이상이면 검수 전에도 개인화에 씁니다. 낮으면 검수 후에만.
 _NOTE_COLUMNS = {"request": "TEXT", "evidence": "TEXT", "ai_mode": "TEXT", "ai_run": "INTEGER"}
 
 
-def _migrate(conn) -> None:
+def _migrate(conn, have: set[str]) -> None:
     """이미 만든 DB에도 새 열을 더합니다 (CREATE TABLE IF NOT EXISTS는 열을 추가하지 않음)."""
-    have = {r[1] for r in conn.execute("PRAGMA table_info(staff_notes)")}
     for col, kind in _NOTE_COLUMNS.items():
         if col not in have:
             conn.execute(f"ALTER TABLE staff_notes ADD COLUMN {col} {kind}")
@@ -165,8 +240,13 @@ def save_drafts(conn, drafts, scheduled_on: date) -> int:
         if row and row["status"] != "pending":
             continue
         conn.execute(
-            "INSERT OR REPLACE INTO drafts (draft_id, event_id, email, name, kind, subject, body, "
-            "article_no, question_id, tags, issues, scheduled_on) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO drafts (draft_id, event_id, email, name, kind, subject, body, "
+            "article_no, question_id, tags, issues, scheduled_on) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT (draft_id) DO UPDATE SET event_id=excluded.event_id, email=excluded.email, "
+            "name=excluded.name, kind=excluded.kind, subject=excluded.subject, body=excluded.body, "
+            "article_no=excluded.article_no, question_id=excluded.question_id, tags=excluded.tags, "
+            "issues=excluded.issues, scheduled_on=excluded.scheduled_on, status='pending', edited=0, "
+            "approved_at=NULL, sent_at=NULL",
             (d.draft_id, d.event_id, d.email, d.name, d.kind, d.subject, d.body, d.article_no,
              d.question_id, json.dumps(d.tags, ensure_ascii=False),
              json.dumps([i.message for i in d.issues], ensure_ascii=False), scheduled_on.isoformat()))
@@ -206,7 +286,8 @@ def reviewed_answers(conn) -> set[str]:
 
 def set_answer_reviewed(conn, question_id: str, reviewed: bool) -> None:
     if reviewed:
-        conn.execute("INSERT OR REPLACE INTO answer_reviews VALUES (?, ?)", (question_id, _now()))
+        conn.execute("INSERT INTO answer_reviews (question_id, reviewed_at) VALUES (?, ?) "
+                     "ON CONFLICT (question_id) DO UPDATE SET reviewed_at=excluded.reviewed_at", (question_id, _now()))
     else:
         conn.execute("DELETE FROM answer_reviews WHERE question_id = ?", (question_id,))
 
@@ -218,8 +299,8 @@ def save_handoff(conn, handoff) -> bool:
     reasons = json.dumps(handoff.reasons, ensure_ascii=False)
     card = json.dumps(handoff.card, ensure_ascii=False, default=str)
     if row:
-        conn.execute("UPDATE handoffs SET reasons = ?, priority = MIN(priority, ?), card = ? WHERE email = ?",
-                     (reasons, handoff.priority, card, handoff.email))
+        conn.execute("UPDATE handoffs SET reasons = ?, priority = CASE WHEN priority < ? THEN priority ELSE ? END, card = ? WHERE email = ?",
+                     (reasons, handoff.priority, handoff.priority, card, handoff.email))
         return False
     conn.execute("INSERT INTO handoffs (email, event_id, reasons, priority, card, created_on, due_on) "
                  "VALUES (?,?,?,?,?,?,?)",
@@ -302,9 +383,9 @@ def add_note(conn, event_id: str, email: str, staff: str, note: str, follow_up: 
              ai_run: int | None = None) -> int:
     """request: 메모에서 찾은 명시적 요청(quote, brochure, meeting). evidence는 메모 안의 근거 문구."""
     cur = conn.execute("INSERT INTO staff_notes (event_id, email, staff, note, follow_up, created_at, request, evidence, "
-                       "ai_mode, ai_run) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                       "ai_mode, ai_run) VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id",
                        (event_id, email, staff, note, int(follow_up), at or _now(), request, evidence, ai_mode, ai_run))
-    return cur.lastrowid
+    return cur.fetchone()["id"]
 
 
 # ── 에이전트, 감사 기록 ─────────────────────────────────────────────────
@@ -312,10 +393,10 @@ def add_note(conn, event_id: str, email: str, staff: str, note: str, follow_up: 
 def save_agent_run(conn, agent: str, mode: str, status: str, subject: str | None, output, trace, note: str | None,
                    started_at: str, ms: int) -> int:
     cur = conn.execute("INSERT INTO agent_runs (agent, mode, status, subject, output, trace, note, started_at, ms) "
-                       "VALUES (?,?,?,?,?,?,?,?,?)",
+                       "VALUES (?,?,?,?,?,?,?,?,?) RETURNING id",
                        (agent, mode, status, subject, json.dumps(output, ensure_ascii=False, default=str),
                         json.dumps(trace, ensure_ascii=False, default=str), note, started_at, ms))
-    return cur.lastrowid
+    return cur.fetchone()["id"]
 
 
 def agent_runs(conn, agent: str | None = None, limit: int = 50) -> list[dict]:
@@ -365,7 +446,7 @@ def idempotent_response(conn, key: str) -> dict | None:
 
 
 def remember_response(conn, key: str, response: dict) -> None:
-    conn.execute("INSERT OR IGNORE INTO idempotency (key, response, created_at) VALUES (?,?,?)",
+    conn.execute("INSERT INTO idempotency (key, response, created_at) VALUES (?,?,?) ON CONFLICT (key) DO NOTHING",
                  (key, json.dumps(response, ensure_ascii=False, default=str), _now()))
 
 

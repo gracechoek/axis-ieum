@@ -43,7 +43,7 @@ def cmd_close_event(registry, args):
 
 def cmd_demo(registry, args):
     if args.reset:
-        store.default_path().unlink(missing_ok=True)
+        store.reset()
         shutil.rmtree(OUTBOX_DIR, ignore_errors=True)
     with store.connect() as conn:
         if args.review_answers:
@@ -159,9 +159,16 @@ def main():
     p.add_argument("event_id")
     p.set_defaults(func=cmd_samples)
     sub.add_parser("report").set_defaults(func=cmd_report)
+    sub.add_parser("upload-data", help="data/customer의 고객 데이터를 Supabase Storage 비공개 버킷에 올림")
     p = sub.add_parser("agents-eval", help="현장 메모, 사전 질문 분류 에이전트를 보류 세트로 평가")
     p.add_argument("--rule", action="store_true", help="LLM 키가 있어도 규칙으로만 평가")
     args = parser.parse_args()
+    if args.command == "upload-data":
+        from ieum.connectors import supabase_storage
+        from ieum.settings import DATA_DIR
+        for name in supabase_storage.upload(DATA_DIR):
+            print("올림:", name)
+        return
     if args.command == "agents-eval":
         from ieum.agents import evaluate
         print(evaluate.report(evaluate.run(client=None if args.rule else "auto")))

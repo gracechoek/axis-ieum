@@ -1,2 +1,9 @@
-# 의존성은 pyproject.toml 한 곳에서 관리합니다. 이 파일은 pip install -r 호환용입니다.
--e .[dev]
+# Vercel(Python 함수)이 설치하는 실행 의존성입니다. 버전은 pyproject.toml과 같게 둡니다.
+# 개발 환경은 make setup (pip install -e ".[dev]")을 씁니다.
+openpyxl==3.1.5
+pandas==3.1.1
+PyYAML==6.0.4
+fastapi==0.115.4
+uvicorn==0.32.0
+segno==1.6.1
+psycopg[binary]>=3.2,<4

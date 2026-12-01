@@ -16,7 +16,7 @@ make e2e       # 브라우저로 시연 흐름 점검 (서버 실행 중)
 make agents-eval  # AI 에이전트(현장 메모, 사전 질문 분류) 평가. .env에 LLM 키가 없으면 규칙으로
 ```
 
-`make help`로 전체 명령을 봅니다. 컨테이너: `make docker-build && make docker-up`.
+`make help`로 전체 명령을 봅니다. Vercel + Supabase 배포: [docs/deploy-vercel-supabase.md](docs/deploy-vercel-supabase.md). 컨테이너: `make docker-build && make docker-up`.
 
 ## 디렉토리
 
